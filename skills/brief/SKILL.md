@@ -1,9 +1,9 @@
 ---
-name: frame
-description: Use when the user invokes /bosco:frame or wants to turn a raw product idea, functional requirement, or feature change into validated colocated CUE specifications (*.feature.cue, *.contract.cue, *.ui.cue) ready for implementation approval.
+name: brief
+description: Use when the user invokes /bosco:brief or wants to turn a raw product idea, functional requirement, or feature change into validated colocated CUE specifications (*.feature.cue, *.contract.cue, *.ui.cue) ready for implementation approval.
 ---
 
-# /bosco:frame
+# /bosco:brief
 
 Turn a raw functional need into crisp, zero-ambiguity colocated CUE specifications ready for a single Go/No-Go checkpoint before implementation.
 

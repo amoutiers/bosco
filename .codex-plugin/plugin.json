@@ -1,7 +1,7 @@
 {
   "name": "bosco",
   "version": "0.1.0",
-  "description": "Colocated typed CUE specs, executable inherited policies, and multi-agent feature delivery (/bosco:frame, /bosco:build, /bosco:audit).",
+  "description": "Colocated typed CUE specs, executable inherited policies, and multi-agent feature delivery (/bosco:brief, /bosco:build, /bosco:audit).",
   "author": {
     "name": "Antoine Moutiers"
   },
@@ -18,7 +18,7 @@
   "interface": {
     "displayName": "Bosco",
     "shortDescription": "Colocated typed CUE specs and multi-agent delivery.",
-    "longDescription": "Bosco frames functional needs into colocated typed CUE specifications, enforces executable project policies and anti-spaghetti budgets, and orchestrates specialized agents from spec to verified build.",
+    "longDescription": "Bosco turns functional needs into colocated typed CUE specifications, enforces executable project policies and anti-spaghetti budgets, and orchestrates specialized agents from brief to verified build.",
     "developerName": "Antoine Moutiers",
     "category": "Productivity",
     "capabilities": [
@@ -27,7 +27,7 @@
       "Code"
     ],
     "defaultPrompt": [
-      "Use /bosco:frame to frame this feature into CUE specs.",
+      "Use /bosco:brief to brief this feature into CUE specs.",
       "Use /bosco:build to implement the approved specs.",
       "Use /bosco:audit to audit this module."
     ],

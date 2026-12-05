@@ -40,4 +40,4 @@ Report findings concisely grouped by category:
 - **Ownership & Graph errors**: cycles, missing paths, duplicate ownership, or unowned source files.
 - **Physical quality budget violations**: files exceeding `max_file_lines`, `max_nesting_depth`, or `max_owns_per_spec`.
 
-Do not weaken budgets or add ignores without explicit user approval. Recommend `/bosco:build` (Mode B) to remediate violations, or `/bosco:frame` if functional contracts need revision.
+Do not weaken budgets or add ignores without explicit user approval. Recommend `/bosco:build` (Mode B) to remediate violations, or `/bosco:brief` if functional contracts need revision.

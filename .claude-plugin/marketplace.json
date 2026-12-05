@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "bosco",
-      "description": "Colocated typed CUE specs, executable inherited policies, and multi-agent feature delivery (/bosco:frame, /bosco:build, /bosco:audit).",
+      "description": "Colocated typed CUE specs, executable inherited policies, and multi-agent feature delivery (/bosco:brief, /bosco:build, /bosco:audit).",
       "author": {
         "name": "Antoine Moutiers"
       },

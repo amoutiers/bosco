@@ -12,7 +12,7 @@ Read [spec-reference.md](../../references/spec-reference.md) for the CUE spec ty
 ## Prerequisites
 
 - Repository `.agents/bosco.policy.cue` exists.
-- For new features or behavior changes: `*.feature.cue` (and `*.contract.cue` if applicable) are already framed and approved (otherwise run `/bosco:frame` first).
+- For new features or behavior changes: `*.feature.cue` (and `*.contract.cue` if applicable) are already briefed and approved (otherwise run `/bosco:brief` first).
 - For direct remediation of an existing module (budget or spec violations): run `bosco-validate --strict --check-unowned <dir>` to identify exact violations before dispatching workers.
 
 ## Execution Modes

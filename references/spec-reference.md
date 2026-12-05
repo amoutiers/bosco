@@ -1,6 +1,6 @@
 # Bosco Reference: Colocated Typed CUE Specs & Agent Roster
 
-Shared reference loaded on demand by `/bosco:frame`, `/bosco:build`, and `/bosco:audit` across Antigravity, Claude Code, and Codex.
+Shared reference loaded on demand by `/bosco:brief`, `/bosco:build`, and `/bosco:audit` across Antigravity, Claude Code, and Codex.
 
 ## 1. Colocated Typed Specifications (`*.<type>.cue`)
 

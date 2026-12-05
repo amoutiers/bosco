@@ -7,7 +7,7 @@
     "name": "Antoine Moutiers"
   },
   "suggestedPrompts": [
-    "Use /bosco:frame to frame a new feature.",
+    "Use /bosco:brief to brief a new feature.",
     "Use /bosco:build to implement approved CUE specs.",
     "Use /bosco:audit to bootstrap or audit a module."
   ]

@@ -108,16 +108,16 @@ bosco-validate --strict .agents/bosco.policy.cue
 
 Expected output: `OK: 1 CUE spec(s) validated.` (exit code `0`).
 
-### 3. Frame and build a feature
+### 3. Brief and build a feature
 
-1. Run **`/bosco:frame`** with a raw product idea or change request. Bosco asks only high-leverage clarifying questions, writes zero-ambiguity `*.feature.cue` / `*.contract.cue` (and `*.ui.cue` if needed), optionally runs `challenger`, and stops at a single **Go/No-Go checkpoint**.
+1. Run **`/bosco:brief`** with a raw product idea or change request. Bosco asks only high-leverage clarifying questions, writes zero-ambiguity `*.feature.cue` / `*.contract.cue` (and `*.ui.cue` if needed), optionally runs `challenger`, and stops at a single **Go/No-Go checkpoint**.
 2. After your approval, run **`/bosco:build`**. Bosco dispatches only the roles matching the affected spec types (multi-wave for full features, direct targeted workers for small changes or remediations) and finishes with an independent read-only **`verifier`** audit.
 
 ## Skills
 
 | Skill | Purpose | Source |
 | :--- | :--- | :--- |
-| **`/bosco:frame`** | Clarify a raw functional need into validated colocated CUE specs (`problem`, `user_value`, `decisions`, `scenarios`, `must`/`must_not`, `out_of_scope`) and stop for one Go/No-Go checkpoint. | [skills/frame/SKILL.md](skills/frame/SKILL.md) |
+| **`/bosco:brief`** | Clarify a raw functional need into validated colocated CUE specs (`problem`, `user_value`, `decisions`, `scenarios`, `must`/`must_not`, `out_of_scope`) and stop for one Go/No-Go checkpoint. | [skills/brief/SKILL.md](skills/brief/SKILL.md) |
 | **`/bosco:build`** | Implement approved CUE specs in parallel waves (or run targeted structural remediation) through `verifier` PASS (max 2 fix rounds). | [skills/build/SKILL.md](skills/build/SKILL.md) |
 | **`/bosco:audit`** | Bootstrap `.agents/bosco.policy.cue`, migrate an existing module to colocated `*.cue` specs, or run strict compliance and anti-spaghetti audits. | [skills/audit/SKILL.md](skills/audit/SKILL.md) |
 
