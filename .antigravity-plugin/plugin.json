@@ -1,0 +1,14 @@
+{
+  "name": "bosco",
+  "displayName": "Bosco",
+  "version": "0.1.0",
+  "description": "Colocated typed CUE specs, executable inherited policies, and multi-agent feature delivery.",
+  "author": {
+    "name": "Antoine Moutiers"
+  },
+  "suggestedPrompts": [
+    "Use /bosco:frame to frame a new feature.",
+    "Use /bosco:build to implement approved CUE specs.",
+    "Use /bosco:audit to bootstrap or audit a module."
+  ]
+}

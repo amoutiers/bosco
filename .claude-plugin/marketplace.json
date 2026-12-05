@@ -1,0 +1,19 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "bosco",
+  "description": "Bosco multi-harness CUE specification and delivery plugin",
+  "owner": {
+    "name": "Antoine Moutiers"
+  },
+  "plugins": [
+    {
+      "name": "bosco",
+      "description": "Colocated typed CUE specs, executable inherited policies, and multi-agent feature delivery (/bosco:frame, /bosco:build, /bosco:audit).",
+      "author": {
+        "name": "Antoine Moutiers"
+      },
+      "category": "productivity",
+      "source": "./"
+    }
+  ]
+}

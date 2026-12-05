@@ -1,0 +1,16 @@
+{
+  "name": "bosco",
+  "version": "0.1.0",
+  "description": "Colocated typed CUE specs, executable inherited policies, and multi-agent feature delivery (/bosco:frame, /bosco:build, /bosco:audit).",
+  "author": {
+    "name": "Antoine Moutiers"
+  },
+  "license": "MIT",
+  "keywords": [
+    "cue",
+    "spec-driven",
+    "architecture",
+    "multi-agent",
+    "validation"
+  ]
+}
