@@ -2,33 +2,200 @@
 
 Universal, stack-agnostic specification and multi-agent delivery plugin for **Antigravity**, **Claude Code**, and **Codex**.
 
-Bosco combines colocated typed CUE specifications (`*.policy.cue`, `*.feature.cue`, `*.domain.cue`, `*.contract.cue`, `*.data.cue`, `*.ui.cue`, `*.ops.cue`), executable inherited `#constraints`, structural anti-spaghetti budgets, and 8 specialized roles (`lead`, `challenger`, `domain`, `adapters`, `client`, `ui`, `ops`, `verifier`) using `model: inherit`.
+Bosco replaces drifting prose specifications with **colocated typed CUE specs** (`*.<type>.cue`) stored directly beside the code they govern. It enforces executable project invariants via inherited CUE `#constraints`, catches structural debt with language-agnostic anti-spaghetti checks, and coordinates 8 specialized agent roles (`lead`, `challenger`, `domain`, `adapters`, `client`, `ui`, `ops`, `verifier`) from functional framing to verified delivery.
+
+All agent definitions use `model: inherit` (or the harness default on Codex) with zero hardcoded model versions.
 
 ## Prerequisites
 
-- Python 3.10+
-- [CUE CLI](https://cuelang.org/) (`brew install cue`)
+- **Python 3.10+** (`python3 --version`)
+- **CUE CLI** (`brew install cue`, verify with `cue version`)
+- **`~/.local/bin` on `PATH`** to invoke `bosco-validate` directly from any repository
+- At least one supported harness: **Antigravity**, **Claude Code**, or **Codex**
 
-## Skills
+## Quick Start
 
-- **`/bosco:frame`**: Turn a raw functional need into clarified, zero-ambiguity colocated CUE specs (`*.feature.cue`, `*.contract.cue`, `*.ui.cue`) ready for a single Go/No-Go checkpoint.
-- **`/bosco:build`**: Execute multi-wave implementation or targeted remediation from approved CUE specs through independent `verifier` audit.
-- **`/bosco:audit`**: Bootstrap `.agents/bosco.policy.cue`, migrate an existing module to colocated CUE specs, or run strict compliance and anti-spaghetti audits (`bosco-validate --strict --check-unowned`).
+### 1. Install Bosco across your local harnesses
 
-## Install Across Harnesses
+From the root of this repository:
 
 ```sh
 python3 scripts/install.py
 ```
 
-This generates harness-specific agents from `roles/*.md` and installs:
-- **CLI**: `~/.local/bin/bosco-validate`
-- **Antigravity**: `~/.gemini/config/plugins/bosco/`
-- **Claude Code**: `bosco@bosco` plugin (validated via `claude plugin validate --strict`)
-- **Codex**: `bosco@bosco` plugin + `~/.codex/agents/*.toml`
+Expected effects:
+- Generates Claude Code agents ([agents/](agents/)) and Codex agents ([codex/agents/](codex/agents/)) from the canonical definitions in [roles/](roles/).
+- Links `~/.local/bin/bosco-validate` to [scripts/validate_specs.py](scripts/validate_specs.py).
+- Syncs the Antigravity plugin into `~/.gemini/config/plugins/bosco/`.
+- Validates and installs `bosco@bosco` in Claude Code (when `claude` is on `PATH`).
+- Installs `bosco@bosco` in Codex and links `~/.codex/agents/*.toml` (when `codex` is on `PATH`).
 
-## Tests
+You can also target individual harnesses:
+
+```sh
+python3 scripts/install.py --generate-only
+python3 scripts/install.py --cli --antigravity
+python3 scripts/install.py --claude
+python3 scripts/install.py --codex
+```
+
+Verify the installation:
+
+```sh
+bosco-validate --help
+python3 scripts/test_validate_specs.py
+```
+
+Expected output: `test_validate_specs.py` exits `0` with all tests `OK`. On Claude Code, `claude plugin details bosco@bosco` lists 3 skills, 8 agents, and 1 `PreToolUse` hook.
+
+### 2. Bootstrap a repository
+
+Inside a target project, invoke **`/bosco:audit`** to generate `.agents/bosco.policy.cue` from the project's architecture rules and quality gates.
+
+**Example** (illustrative minimal `.agents/bosco.policy.cue`):
+
+```cue
+import "list"
+
+type:    "policy"
+id:      "my-project-bosco-binding"
+summary: "Executable architecture policies and quality budgets for my-project."
+scope:   "project"
+
+rules: [
+	{
+		id:        "POL-01"
+		severity:  "must"
+		statement: "Keep domain logic pure and decoupled from I/O and UI frameworks."
+	},
+]
+
+#constraints: {
+	domain: {
+		pure: true
+		...
+	}
+	ui: {
+		visual_verification: {
+			required:  true
+			viewports: list.Contains("1024x768")
+			...
+		}
+		...
+	}
+}
+
+binding: {
+	contention_files: ["Cargo.toml", "package.json"]
+	quality_budgets: {
+		max_file_lines:    400
+		max_owns_per_spec: 10
+		max_nesting_depth: 6
+	}
+	roles: {
+		verifier: {
+			checks: ["bosco-validate --strict --check-unowned"]
+		}
+	}
+}
+```
+
+Validate the policy file:
+
+```sh
+bosco-validate --strict .agents/bosco.policy.cue
+```
+
+Expected output: `OK: 1 CUE spec(s) validated.` (exit code `0`).
+
+### 3. Frame and build a feature
+
+1. Run **`/bosco:frame`** with a raw product idea or change request. Bosco asks only high-leverage clarifying questions, writes zero-ambiguity `*.feature.cue` / `*.contract.cue` (and `*.ui.cue` if needed), optionally runs `challenger`, and stops at a single **Go/No-Go checkpoint**.
+2. After your approval, run **`/bosco:build`**. Bosco dispatches only the roles matching the affected spec types (multi-wave for full features, direct targeted workers for small changes or remediations) and finishes with an independent read-only **`verifier`** audit.
+
+## Skills
+
+| Skill | Purpose | Source |
+| :--- | :--- | :--- |
+| **`/bosco:frame`** | Clarify a raw functional need into validated colocated CUE specs (`problem`, `user_value`, `decisions`, `scenarios`, `must`/`must_not`, `out_of_scope`) and stop for one Go/No-Go checkpoint. | [skills/frame/SKILL.md](skills/frame/SKILL.md) |
+| **`/bosco:build`** | Implement approved CUE specs in parallel waves (or run targeted structural remediation) through `verifier` PASS (max 2 fix rounds). | [skills/build/SKILL.md](skills/build/SKILL.md) |
+| **`/bosco:audit`** | Bootstrap `.agents/bosco.policy.cue`, migrate an existing module to colocated `*.cue` specs, or run strict compliance and anti-spaghetti audits. | [skills/audit/SKILL.md](skills/audit/SKILL.md) |
+
+## Colocated CUE Spec Types
+
+All 7 closed schemas are defined in [schemas/specs.cue](schemas/specs.cue). Detailed rules and agent routing live in [references/spec-reference.md](references/spec-reference.md).
+
+| File Pattern | CUE Schema | Primary Owner | Governs |
+| :--- | :--- | :--- | :--- |
+| `*.policy.cue` | `#PolicySpec` | `lead` (user-approved) | Project/module rules, executable `#constraints`, quality budgets, placement |
+| `*.feature.cue` | `#FeatureSpec` | `lead` | Product `problem`/`user_value`, `decisions` (`DEC-XX`), `scenarios` (`SC-XX`), `offline`, `done_when` |
+| `*.domain.cue` | `#DomainSpec` | `domain` | Pure invariants (`INV-XX` + `verified_by`), algorithms, ports, domain errors |
+| `*.contract.cue` | `#ContractSpec` | `lead` + `adapters` | Boundary operations, payloads, error model, compatibility policy |
+| `*.data.cue` | `#DataSpec` | `adapters` | Persistence, migrations, integrity, retries, external I/O |
+| `*.ui.cue` | `#UiSpec` | `ui` | Visual states, design system primitives, i18n, accessibility, visual checks |
+| `*.ops.cue` | `#OpsSpec` | `ops` | Batch/ingestion jobs, infra manifests, limits, observability, runbooks |
+
+## Validation & Anti-Spaghetti Enforcement
+
+### Real-time `PreToolUse` hook (Antigravity & Claude Code)
+
+[scripts/spec_hook.py](scripts/spec_hook.py) auto-detects both Antigravity (`write_file`/`edit_file`) and Claude Code (`Write`/`Edit`/`MultiEdit`) payloads.
+
+- **Scoped to Bosco repos**: passes through immediately (`allow`) in repositories that do not contain `.agents/bosco.policy.cue` (unless creating `.agents/bosco.policy.cue` itself), so unrelated CUE files in other projects are never blocked.
+- **Blocks invalid writes**: rejects closed-schema violations, `TODO`/`TBD`/`FIXME`/`XXX` (`#NoTodo`), inherited `#constraints` failures, duplicate local IDs (`POL-XX`, `DEC-XX`, `SC-XX`, `INV-XX`), cross-layer isolation violations (`domain` !-> `ui`/`data`, `ui` !-> `domain`/`data`), `max_owns_per_spec`, and placement violations.
+
+### Strict CLI validation (`bosco-validate`)
+
+```sh
+# Basic schema + inherited #constraints + dependency cycle check
+bosco-validate <dir>
+
+# Strict mode: verify owned/referenced paths exist, detect ownership collisions,
+# enforce physical quality budgets (max_file_lines, max_nesting_depth, max_owns_per_spec),
+# and reject orphan source files in spec-governed directories
+bosco-validate --strict --check-unowned <dir>
+
+# Optional flags: require verified_by on every SC-* scenario, or emit JSON
+bosco-validate --strict --check-unowned --require-verified-by --json <dir>
+```
+
+Exit codes: `0` when all discovered specs pass; `1` when any check fails.
+
+For **Codex** (which has no `PreToolUse` write hook) and CI pipelines, run `bosco-validate --strict --check-unowned` in your repository's pre-commit hook or CI workflow.
+
+## Multi-Harness Compatibility
+
+| Capability | Antigravity | Claude Code | Codex |
+| :--- | :--- | :--- | :--- |
+| Manifests | [plugin.json](plugin.json), [.antigravity-plugin/plugin.json](.antigravity-plugin/plugin.json) | [.claude-plugin/plugin.json](.claude-plugin/plugin.json), [.claude-plugin/marketplace.json](.claude-plugin/marketplace.json) | [.codex-plugin/plugin.json](.codex-plugin/plugin.json), [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json) |
+| Skills (`/bosco:*`) | [skills/](skills/) | [skills/](skills/) | [skills/](skills/) |
+| Agents (8 roles) | Generated in `~/.gemini/config/plugins/bosco/agents/<role>/agent.md` | Generated in [agents/](agents/) (`<role>.md`) | Generated in [codex/agents/](codex/agents/) (`<role>.toml`), linked to `~/.codex/agents/` |
+| `PreToolUse` hook | [hooks.json](hooks.json) | [hooks/hooks.json](hooks/hooks.json) | Use `bosco-validate` in pre-commit / CI |
+| Multi-wave execution | [scripts/run_feature.py](scripts/run_feature.py) (`run_workflow`) or subagents | Parallel `Agent` calls with `isolation: "worktree"` | Parallel subagents with git worktrees |
+
+## Maintaining Bosco
+
+### Single-source editing workflow
+
+- Edit canonical role instructions **only** in [roles/](roles/).
+- Re-run `python3 scripts/install.py` after editing roles, skills, schemas, or scripts to regenerate [agents/](agents/), [codex/agents/](codex/agents/), and refresh installed harness targets.
+
+### Running tests and manifest validation
 
 ```sh
 python3 scripts/test_validate_specs.py
+claude plugin validate --strict .
 ```
+
+### Uninstall / recovery
+
+Because `scripts/install.py` writes symlinks and registers user-scoped plugins, you can cleanly remove Bosco at any time:
+
+- **CLI**: `rm -f ~/.local/bin/bosco-validate`
+- **Antigravity**: `rm -rf ~/.gemini/config/plugins/bosco`
+- **Claude Code**: `claude plugin uninstall bosco@bosco`
+- **Codex**: `codex plugin remove bosco@bosco` and remove the 8 symlinks in `~/.codex/agents/{lead,challenger,domain,adapters,client,ui,ops,verifier}.toml`
+
+## License
+
+MIT
