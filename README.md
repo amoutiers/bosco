@@ -30,6 +30,8 @@ Expected effects:
 - Validates and installs `bosco@bosco` in Claude Code (when `claude` is on `PATH`).
 - Installs `bosco@bosco` in Codex and links `~/.codex/agents/*.toml` (when `codex` is on `PATH`).
 
+If a destination contains a conflicting file, directory, or symlink, the installer stops and reports the path. Review the existing item before moving it aside and retrying.
+
 You can also target individual harnesses:
 
 ```sh
@@ -43,10 +45,10 @@ Verify the installation:
 
 ```sh
 bosco-validate --help
-python3 scripts/test_validate_specs.py
+python3 -m unittest discover -s scripts
 ```
 
-Expected output: `test_validate_specs.py` exits `0` with all tests `OK`. On Claude Code, `claude plugin details bosco@bosco` lists 3 skills, 8 agents, and 1 `PreToolUse` hook.
+The test suite exits `0` and prints `OK`. On Claude Code, `claude plugin details bosco@bosco` lists 3 skills, 8 agents, and 1 `PreToolUse` hook.
 
 ### 2. Bootstrap a repository
 
@@ -183,7 +185,7 @@ For **Codex** (which has no `PreToolUse` write hook) and CI pipelines, run `bosc
 ### Running tests and manifest validation
 
 ```sh
-python3 scripts/test_validate_specs.py
+python3 -m unittest discover -s scripts
 claude plugin validate --strict .
 ```
 

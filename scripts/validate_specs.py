@@ -71,6 +71,7 @@ DEFAULT_BUDGET_IGNORE_GLOBS = [
 ]
 
 COMMENT_PREFIXES = ("//", "#", "/*", "*", "*/", "--", "<!--")
+IGNORED_DIRS = {".git", "node_modules", "target", ".worktrees", ".artifacts", "dist", "build", "__pycache__"}
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SPECS_SCHEMA_FILE = PLUGIN_ROOT / "schemas" / "specs.cue"
@@ -268,7 +269,9 @@ def _resolve_owned_files(base_dir: Path, owns: list[Any]) -> tuple[list[Path], l
             target = (base_dir / own).resolve()
             if not target.exists():
                 errors.append(f"owns[{idx}]: owned path does not exist: {own}")
-            elif target.is_file():
+            elif not target.is_file():
+                errors.append(f"owns[{idx}]: owned path is not a file: {own}; use a glob to own multiple files")
+            else:
                 files.append(target)
     return files, errors
 
@@ -430,13 +433,9 @@ def validate_spec_content(
     if strict:
         base_dir = spec_path.resolve().parent
         for field in ("contracts", "depends_on", "inherits"):
-            refs = data.get(field) or []
-            if isinstance(refs, list):
-                for idx, ref in enumerate(refs):
-                    if isinstance(ref, str) and (ref.startswith("./") or ref.startswith("../")):
-                        target = (base_dir / ref).resolve()
-                        if not target.exists():
-                            errors.append(f"{field}[{idx}]: referenced path does not exist: {ref}")
+            for idx, ref in enumerate(data.get(field) or []):
+                if not (base_dir / ref).resolve().exists():
+                    errors.append(f"{field}[{idx}]: referenced path does not exist: {ref}")
 
         if isinstance(owns, list) and owns:
             owned_files, own_errs = _resolve_owned_files(base_dir, owns)
@@ -477,9 +476,8 @@ def discover_specs(target: Path) -> list[Path]:
     if target.is_file():
         return [target] if detect_spec_type(target) else []
     specs: list[Path] = []
-    ignore_dirs = {".git", "node_modules", "target", ".worktrees", ".artifacts", "dist", "build", "__pycache__"}
     for root, dirs, files in os.walk(target):
-        dirs[:] = sorted(d for d in dirs if d not in ignore_dirs)
+        dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
         for fname in sorted(files):
             p = Path(root) / fname
             if detect_spec_type(p):
@@ -495,8 +493,12 @@ def validate_paths(
     check_unowned: bool = False,
 ) -> dict[str, list[str]]:
     all_specs: list[Path] = []
+    results: dict[str, list[str]] = {}
     for t in targets:
-        all_specs.extend(discover_specs(t))
+        if not t.exists():
+            results[str(t)] = ["Validation target does not exist."]
+        else:
+            all_specs.extend(discover_specs(t))
     all_specs = sorted(set(p.resolve() for p in all_specs))
 
     if repo_root is None and all_specs:
@@ -506,7 +508,6 @@ def validate_paths(
     budgets = binding.get("quality_budgets") if isinstance(binding, dict) else {}
     budgets = budgets if isinstance(budgets, dict) else {}
 
-    results: dict[str, list[str]] = {}
     ownership_map: dict[Path, Path] = {}
     governed_dirs: set[Path] = set()
     dep_graph: dict[Path, list[Path]] = {}
@@ -529,10 +530,9 @@ def validate_paths(
             edges: list[Path] = []
             for field in ("depends_on", "contracts"):
                 for ref in data.get(field) or []:
-                    if isinstance(ref, str) and (ref.startswith("./") or ref.startswith("../")):
-                        target = (base_dir / ref).resolve()
-                        if target in spec_set:
-                            edges.append(target)
+                    target = (base_dir / ref).resolve()
+                    if target in spec_set:
+                        edges.append(target)
             dep_graph[spec_path] = edges
 
             # Track ownership map & governed directories
@@ -560,27 +560,25 @@ def validate_paths(
     # Exhaustive ownership check inside spec-governed directories
     if check_unowned and governed_dirs:
         unowned_ignores = DEFAULT_UNOWNED_IGNORE_GLOBS + list(budgets.get("unowned_ignore_globs") or [])
+        root_dir = repo_root.resolve() if repo_root else None
         for gdir in sorted(governed_dirs):
-            unowned: list[str] = []
-            for entry in sorted(gdir.iterdir()):
-                if not entry.is_file() or entry.name.startswith("."):
-                    continue
-                resolved = entry.resolve()
-                rel_display = (
-                    str(resolved.relative_to(repo_root.resolve())).replace("\\", "/")
-                    if repo_root is not None and resolved.is_relative_to(repo_root.resolve())
-                    else entry.name
+            base = root_dir if root_dir and gdir.is_relative_to(root_dir) else gdir
+            for root, dirs, files in os.walk(gdir):
+                folder = Path(root)
+                dirs[:] = sorted(
+                    d for d in dirs
+                    if d not in IGNORED_DIRS and not d.startswith(".") and folder / d not in governed_dirs
                 )
-                if _matches_any_glob(rel_display, unowned_ignores):
-                    continue
-                if resolved not in ownership_map:
-                    unowned.append(rel_display)
-            if unowned:
-                key = str(gdir)
-                for uf in unowned:
-                    results.setdefault(key, []).append(
-                        f"Unowned source file in spec-governed directory: '{uf}' is not listed in any spec 'owns:'"
-                    )
+                for name in sorted(files):
+                    entry = folder / name
+                    if name.startswith(".") or not entry.is_file() or entry.resolve() in ownership_map:
+                        continue
+                    rel_path = entry.relative_to(base).as_posix()
+                    if not _matches_any_glob(rel_path, unowned_ignores):
+                        results.setdefault(str(gdir), []).append(
+                            f"Unowned source file in spec-governed directory: '{rel_path}' "
+                            "is not listed in any spec 'owns:'"
+                        )
 
     return results
 

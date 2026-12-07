@@ -59,7 +59,7 @@ import "list"
   ```
   Additionally enforces:
   - **Acyclic spec dependency graph** across `depends_on` and `contracts`.
-  - **Exhaustive and exclusive ownership**: every `owns`, `contracts`, `depends_on`, and `inherits` path exists on disk; zero ownership collisions; zero orphan source files inside spec-governed directories (`--check-unowned`).
+  - **Exhaustive and exclusive ownership**. Paths in `contracts`, `depends_on`, and `inherits` are resolved relative to the spec. Entries in `owns` name files or use globs to match files. `--check-unowned` checks spec-governed directories and their subdirectories for unclaimed source files.
   - **Physical quality budgets** (`binding.quality_budgets`): `max_owns_per_spec`, `max_file_lines`, and `max_nesting_depth`.
 
 ## 4. Agent Roster & Spec-Driven Routing

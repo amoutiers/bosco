@@ -69,8 +69,15 @@ def _extract_request(
             return harness, None, None, None
 
         spec_path = Path(path_str)
-        workspace_paths = payload.get("workspacePaths") or []
-        repo_root = Path(workspace_paths[0]) if workspace_paths else find_repo_root(spec_path)
+        repo_root = find_repo_root(spec_path)
+        if repo_root is None:
+            resolved_path = spec_path.resolve()
+            workspaces = [Path(p).resolve() for p in (payload.get("workspacePaths") or [])]
+            repo_root = max(
+                (root for root in workspaces if resolved_path.is_relative_to(root)),
+                key=lambda root: len(root.parts),
+                default=None,
+            )
 
         if tool_name == "write_file":
             content = args.get("Content", "")

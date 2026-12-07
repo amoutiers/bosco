@@ -17,6 +17,32 @@ from validate_specs import validate_paths, validate_spec_content  # noqa: E402
 
 
 class TestCueSpecValidator(unittest.TestCase):
+    def test_missing_target_fails_even_alongside_existing_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "missing"
+            res = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "validate_specs.py"),
+                 "--strict", "--check-unowned", "--json", tmp, str(missing)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn(str(missing), json.loads(res.stdout)["failures"])
+
+    def test_unknown_policy_constraint_type_is_rejected(self) -> None:
+        errors, _ = validate_spec_content(
+            Path("typo.policy.cue"),
+            '''
+type: "policy"
+id: "typo"
+summary: "Policy with a misspelled type."
+scope: "project"
+rules: [{ id: "POL-01", severity: "must", statement: "Require domain purity." }]
+#constraints: domian: { pure: true, ... }
+''',
+            ancestor_policies_override=[],
+        )
+        self.assertTrue(any("domian" in error for error in errors), errors)
+
     def test_all_seven_spec_types_validate_cleanly(self) -> None:
         samples = {
             "sample.policy.cue": """
@@ -382,7 +408,7 @@ id:         "mod-a"
 summary:    "Module A domain."
 owner:      "core"
 owns:       ["./a.rs"]
-depends_on: ["./b.domain.cue"]
+depends_on: ["b.domain.cue"]
 invariants: [{ id: "INV-01", must: "A holds.", verified_by: "a_test" }]
 errors:     []
 done_when:  ["Tests pass."]
@@ -406,20 +432,29 @@ done_when:  ["Tests pass."]
             failures = validate_paths([root], repo_root=root, strict=True)
             all_msgs = [m for errs in failures.values() for m in errs]
             self.assertTrue(any("Dependency cycle detected" in m for m in all_msgs), all_msgs)
+            (root / "b.domain.cue").unlink()
+            failures = validate_paths([root], repo_root=root, strict=True)
+            all_msgs = [m for errs in failures.values() for m in errs]
+            self.assertTrue(any("referenced path does not exist: b.domain.cue" in m for m in all_msgs), all_msgs)
 
     def test_check_unowned_rejects_orphan_source_files_and_ignores_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "core.rs").write_text("fn ok() {}\n", encoding="utf-8")
-            (root / "core_tests.rs").write_text("// ignored test\n", encoding="utf-8")
-            (root / "orphan_utils.rs").write_text("fn sneaky() {}\n", encoding="utf-8")
-            (root / "core.domain.cue").write_text(
+            src = root / "src"
+            src.mkdir()
+            (src / "core.rs").write_text("fn ok() {}\n", encoding="utf-8")
+            (src / "core_tests.rs").write_text("// ignored test\n", encoding="utf-8")
+            (src / "orphan_utils.rs").write_text("fn sneaky() {}\n", encoding="utf-8")
+            (root / "build").mkdir()
+            (root / "build" / "generated.rs").touch()
+            spec = root / "core.domain.cue"
+            spec.write_text(
                 """
 type:       "domain"
 id:         "mod-core"
 summary:    "Core domain rules."
 owner:      "core"
-owns:       ["./core.rs"]
+owns:       ["./src/core.rs"]
 invariants: [{ id: "INV-01", must: "Core holds.", verified_by: "core_tests" }]
 errors:     []
 done_when:  ["Tests pass."]
@@ -428,8 +463,13 @@ done_when:  ["Tests pass."]
             )
             failures = validate_paths([root], repo_root=root, strict=True, check_unowned=True)
             all_msgs = [m for errs in failures.values() for m in errs]
-            self.assertTrue(any("orphan_utils.rs" in m for m in all_msgs), all_msgs)
+            self.assertTrue(any("src/orphan_utils.rs" in m for m in all_msgs), all_msgs)
             self.assertFalse(any("core_tests.rs" in m for m in all_msgs), all_msgs)
+            self.assertFalse(any("generated.rs" in m for m in all_msgs), all_msgs)
+
+            spec.write_text(spec.read_text().replace("./src/core.rs", "./src"))
+            failures = validate_paths([root], repo_root=root, strict=True)
+            self.assertTrue(any("not a file" in m for m in failures[str(spec.resolve())]), failures)
 
     def test_quality_budgets_enforce_lines_nesting_and_max_owns(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -557,6 +597,19 @@ done_when:  ["Tests pass."]
                 }
             )
             self.assertEqual(out_feat["decision"], "deny")
+
+            unrelated_root = root / "unrelated"
+            unrelated_root.mkdir()
+            out_multi = run_hook(
+                {
+                    "workspacePaths": [str(unrelated_root), str(root)],
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {"Path": str(bad_feature), "Content": 'type: "feature"'},
+                    },
+                }
+            )
+            self.assertEqual(out_multi["decision"], "deny")
 
     def test_spec_hook_supports_claude_code_payloads(self) -> None:
         import json

@@ -142,6 +142,12 @@ def worker_prompt(role, allowed_spec_types, extra_context=""):
     )
 
 
+def require_done(*results):
+    for result in results:
+        if result["status"] == "blocked":
+            raise SystemExit(f"{result['role']} blocked: {result['handoff_notes']}")
+
+
 if run_challenger and not verify_only:
     phase("Challenge Specs")
     challenge = await agent(
@@ -193,6 +199,7 @@ if not verify_only:
         )
         for r in wave1_results:
             log(f"Wave 1 [{r['role']}]: {r['status']} ({r.get('commit', 'no-commit')})")
+        require_done(*wave1_results)
 
     # Wave 2: Adapters + Contract Freeze by lead
     wave2_handoff = "\n".join(
@@ -215,6 +222,7 @@ if not verify_only:
             workspace="share",
         )
         log(f"Wave 2a [adapters]: {adapters_result['status']} ({adapters_result.get('commit', 'no-commit')})")
+        require_done(adapters_result)
 
     # Contract Freeze / Integration of Wave 1 + Wave 2a before downstream consumers
     downstream_roles = [r for r in ("client", "ui", "ops") if r in active_roles and not (r == "ui" and "client" not in active_roles)]
@@ -240,6 +248,7 @@ if not verify_only:
             workspace="inherit",
         )
         log(f"Contract freeze: {freeze_result['status']} ({freeze_result.get('commit', 'no-commit')})")
+        require_done(freeze_result)
         downstream_context = f"Frozen contract commit: {freeze_result.get('commit', '')}\nNotes: {freeze_result['handoff_notes']}"
     else:
         downstream_context = wave2_handoff
@@ -265,6 +274,7 @@ if not verify_only:
         )
         for r in wave3_results:
             log(f"Wave 3 [{r['role']}]: {r['status']} ({r.get('commit', 'no-commit')})")
+        require_done(*wave3_results)
 
     # Final Integration by lead
     remaining_to_merge = wave3_results if downstream_roles else (
@@ -291,6 +301,7 @@ if not verify_only:
             workspace="inherit",
         )
         log(f"Integration: {integration['status']} ({integration.get('commit', 'no-commit')})")
+        require_done(integration)
 
 # Final Verification Gate
 phase("Verification (verifier)")
@@ -308,3 +319,5 @@ verification = await agent(
 )
 log(f"Verifier verdict: {verification['verdict']}")
 print(verification)
+if verification["verdict"] == "FAIL":
+    raise SystemExit(1)
