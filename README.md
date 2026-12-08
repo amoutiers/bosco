@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Bosco logo" width="140" />
+  <img src="assets/logo.svg" alt="Bosco logo" width="180" />
 </p>
 
 # Bosco
