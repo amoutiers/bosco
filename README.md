@@ -6,6 +6,12 @@ Bosco replaces drifting prose specifications with **colocated typed CUE specs** 
 
 All agent definitions use `model: inherit` (or the harness default on Codex) with zero hardcoded model versions.
 
+## Why "Bosco"?
+
+On a ship, the **bosco** (French for *boatswain*, or *bosun*) is the senior deck petty officer in charge of the hull, rigging, anchors, and deck crew. They translate the officers' orders into coordinated deck work, inspect the equipment, and keep the vessel shipshape.
+
+In the same way, this plugin keeps a codebase shipshape: it turns high-level intent into executable specifications, checks structural integrity, and coordinates a specialized crew of agents from framing to verified delivery.
+
 ## Prerequisites
 
 - **Python 3.10+** (`python3 --version`)
