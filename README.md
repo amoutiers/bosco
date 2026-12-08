@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Bosco logo" width="140" />
+</p>
+
 # Bosco
 
 Universal, stack-agnostic specification and multi-agent delivery plugin for **Antigravity**, **Claude Code**, and **Codex**.
