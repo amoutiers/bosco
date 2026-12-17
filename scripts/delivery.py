@@ -107,6 +107,8 @@ def request(root, directory, state, step):
 
 
 def check_reply(root, state, job, reply):
+    if not isinstance(reply, dict):
+        raise ValueError("Invalid agent reply")
     step = job["step"]
     plan = state["plan"]
     verdict = reply.get("verdict", reply.get("status"))
@@ -120,10 +122,12 @@ def check_reply(root, state, job, reply):
     if not isinstance(checks, list) or not all(isinstance(c, str) and c.strip() for c in checks):
         raise ValueError("Invalid check receipt")
     if step == "verifier":
+        if reply.get("revision") != state["head"]:
+            return "BLOCKED"
         if verdict == "FAIL" and reply.get("blocking_findings"):
             return "FAIL"
         required = ["bosco-validate --strict --check-unowned", *plan["checks"]]
-        if (verdict != "PASS" or reply.get("blocking_findings") != [] or reply.get("revision") != state["head"]
+        if (verdict != "PASS" or reply.get("blocking_findings") != []
                 or not set(required).issubset(checks)):
             return "BLOCKED"
         report = validate_report([root / d for d in plan["dirs"]], root, strict=True, check_unowned=True)
@@ -138,7 +142,7 @@ def check_reply(root, state, job, reply):
         raise ValueError("Handoff revision mismatch")
     git(work, "merge-base", "--is-ancestor", job["revision"], commit)
     changed = git(work, "diff", "--no-renames", "--name-only", job["revision"], commit).splitlines()
-    if step in ROLES and not changed:
+    if step in ROLES and not changed and not state["round"]:
         raise ValueError("No implementation changes")
     if sorted(changed) != sorted(reply["changed_files"]):
         raise ValueError("Handoff file mismatch")
@@ -184,12 +188,14 @@ def transition(root, args):
             state["input"] = {k: args[k] for k in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only") if k in args}
             save(path, state)
         state = json.loads(path.read_text())
-        if "result" in state:
-            return state["result"]
         plan = state["plan"]
         for key in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only"):
             if key in args and args[key] != state["input"].get(key):
                 raise ValueError("Changed scope. Prepare a new run for approval.")
+        if "result" in state:
+            if state["result"]["status"] == "PASS" and head(root) != state["head"]:
+                raise ValueError("Verified revision changed. Reopen approval.")
+            return state["result"]
         job = state.get("pending")
         if job:
             if job["token"] != args.get("token") or "reply" not in args:

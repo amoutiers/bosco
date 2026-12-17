@@ -17,15 +17,15 @@ from __future__ import annotations
 
 import argparse
 import json
-import tempfile
-
-from doctor import MANIFESTS, VERSION
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+from doctor import MANIFESTS, VERSION
 
 PLUGIN_LINKS = ("plugin.json", "hooks.json", "schemas", "references", "scripts", "skills")
 REPO_ROOT = Path(__file__).resolve().parent.parent
