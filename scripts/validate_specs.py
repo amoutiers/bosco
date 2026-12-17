@@ -585,6 +585,10 @@ def validate_paths(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate colocated typed CUE specs (*.<type>.cue).")
+    if "--version" in (sys.argv[1:] if argv is None else argv):
+        from doctor import identity
+        print(identity())
+        return 0
     parser.add_argument("paths", nargs="*", default=["."], help="Files or directories to scan.")
     parser.add_argument("--repo-root", type=Path, default=None, help="Explicit repository root.")
     parser.add_argument(

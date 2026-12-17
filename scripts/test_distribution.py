@@ -1,0 +1,76 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Distribution(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.a = self.base / "a"
+        self.b = self.base / "b"
+        for dest in (self.a, self.b):
+            shutil.copytree(ROOT, dest, ignore=shutil.ignore_patterns(".git", "__pycache__", ".worktrees"))
+        self.home = self.base / "home"
+        self.bin = self.home / ".local/bin"
+
+    def run_cli(self, *args, success=True):
+        env = dict(HOME=str(self.home), PATH=f"{self.bin}:{Path(sys.executable).parent}:{Path(shutil.which('cue')).parent}:/usr/bin:/bin", PYTHONDONTWRITEBYTECODE="1")
+        result = subprocess.run(args, env=env, text=True, capture_output=True, cwd=self.base)
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def install(self, root, *args, **kwargs):
+        self.run_cli(sys.executable, root / "scripts/install.py", "--cli", "--antigravity", *args, **kwargs)
+
+    def test_repeat_independent_and_rollback(self):
+        self.install(self.a)
+        self.install(self.a)
+        before = self.run_cli("bosco-validate", "--version")
+        self.assertIn("revision", before)
+        self.assertIn("schema", before)
+        self.run_cli("bosco-doctor")
+        other = self.base / "other"
+        self.home, self.bin = other, other / ".local/bin"
+        self.install(self.b)
+        self.assertEqual(before, self.run_cli("bosco-validate", "--version"))
+        fixture = self.base / "bad.domain.cue"
+        fixture.write_text('type: "domain"')
+        result = self.run_cli("bosco-validate", "--json", fixture, success=False)
+        self.home, self.bin = self.base / "home", self.base / "home/.local/bin"
+        self.assertEqual(result, self.run_cli("bosco-validate", "--json", fixture, success=False))
+        with (self.b / "scripts/validate_specs.py").open("a") as script:
+            script.write("\n# candidate change\n")
+        self.install(self.b, success=False)
+        self.install(self.b, "--replace-from", self.a)
+        self.assertNotEqual(before, self.run_cli("bosco-validate", "--version"))
+        self.run_cli("bosco-doctor")
+        self.install(self.a, "--replace-from", self.b)
+        self.assertEqual(before, self.run_cli("bosco-validate", "--version"))
+        self.run_cli("bosco-doctor")
+
+    def test_mixed_cache_and_toolchain(self):
+        self.install(self.a)
+        cache = self.home / ".codex/plugins/cache/bosco/bosco/0.1.0"
+        shutil.copytree(self.b, cache)
+        (cache / "scripts/validate_specs.py").write_text("# stale")
+        self.assertIn("cache", self.run_cli("bosco-doctor", success=False))
+        cue = self.bin / "cue"
+        cue.write_text("#!/bin/sh\necho 'cue version v0.17.0'\n")
+        cue.chmod(0o755)
+        self.assertIn("incompatible", self.run_cli("bosco-doctor", success=False))
+
+    def test_generated_and_manifests(self):
+        self.run_cli(sys.executable, ROOT / "scripts/install.py", "--check")
+        (self.a / "agents/lead.md").write_text("stale")
+        self.run_cli(sys.executable, self.a / "scripts/install.py", "--check", success=False)
+        manifest = self.b / ".codex-plugin/plugin.json"
+        manifest.write_text(json.dumps({"name": "bosco", "version": "0.0.1"}))
+        self.run_cli(sys.executable, self.b / "scripts/install.py", "--check", success=False)

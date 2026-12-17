@@ -19,7 +19,7 @@ In the same way, this plugin keeps a codebase shipshape: it turns high-level int
 ## Prerequisites
 
 - **Python 3.10+** (`python3 --version`)
-- **CUE CLI** (`brew install cue`, verify with `cue version`)
+- **CUE CLI v0.18.0** (`brew install cue`, verify with `cue version`)
 - **`~/.local/bin` on `PATH`** to invoke `bosco-validate` directly from any repository
 - At least one supported harness: **Antigravity**, **Claude Code**, or **Codex**
 
@@ -54,6 +54,8 @@ python3 scripts/install.py --codex
 Verify the installation:
 
 ```sh
+bosco-validate --version
+bosco-doctor
 bosco-validate --help
 python3 -m unittest discover -s scripts
 ```
@@ -199,11 +201,30 @@ python3 -m unittest discover -s scripts
 claude plugin validate --strict .
 ```
 
+### Release checks and rollback
+
+Use one immutable checkout per release. Run `python3 scripts/install.py --check`
+to compare manifests, schema version and generated roles. The CLI reports Git
+HEAD when available and a SHA-256 of runtime files even in plugin caches.
+Run `bosco-doctor` before delivery. Resolve every conflicting executable,
+agent link or divergent plugin cache it lists, including retained older versions.
+Use the installer output directory for Antigravity validation. The repository
+itself contains Claude-format agents.
+
+For CLI and Antigravity links, run the destination checkout's
+`python3 scripts/install.py --cli --antigravity --replace-from /path/to/old`.
+Reverse the checkout paths to roll back. The previous checkout must still
+exist. Only matching links can switch. Registration and cache changes in
+Claude and Codex are separate harness operations. Use a fresh profile or
+uninstall the old plugin and re-register the intended marketplace before
+reinstalling (use `--replace-from` also for Codex agent links). Check the
+doctor again after any partial failure.
+
 ### Uninstall / recovery
 
 Because `scripts/install.py` writes symlinks and registers user-scoped plugins, you can cleanly remove Bosco at any time:
 
-- **CLI**: `rm -f ~/.local/bin/bosco-validate`
+- **CLI**: `rm -f ~/.local/bin/bosco-validate ~/.local/bin/bosco-doctor`
 - **Antigravity**: `rm -rf ~/.gemini/config/plugins/bosco`
 - **Claude Code**: `claude plugin uninstall bosco@bosco`
 - **Codex**: `codex plugin remove bosco@bosco` and remove the 8 symlinks in `~/.codex/agents/{lead,challenger,domain,adapters,client,ui,ops,verifier}.toml`

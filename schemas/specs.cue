@@ -278,3 +278,5 @@ import (
 	done_when: [...#SafeText] & list.MinItems(1)
 	notes?:    string & #NoTodo
 }
+
+#BoscoVersion: "0.2.0-rc.1"
