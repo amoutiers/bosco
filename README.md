@@ -222,6 +222,11 @@ uninstall the old plugin and re-register the intended marketplace before
 reinstalling (use `--replace-from` also for Codex agent links). Check the
 doctor again after any partial failure.
 
+For the legacy 0.1.0 installer, retain a separate working profile and the
+pre-migration project revision. Restore both together. The old schema rejects
+structured verification references and tracked requirements. See the
+[qualification record](docs/production-readiness-plan.md) for tested limits.
+
 ### Uninstall / recovery
 
 Because `scripts/install.py` writes symlinks and registers user-scoped plugins, you can cleanly remove Bosco at any time:
