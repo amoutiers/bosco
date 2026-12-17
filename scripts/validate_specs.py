@@ -537,9 +537,11 @@ def _scope(root, targets):
         index[spec] = data
         if isinstance(data.get("id"), str):
             identities.setdefault((detect_spec_type(spec), data["id"]), set()).add(spec)
-        owns = data.get("owns")
-        if isinstance(owns, list):
-            for file in _resolve_owned_files(spec.parent, owns)[0]:
+        for key in ("owns", "generated_artifacts"):
+            claims = data.get(key)
+            if not isinstance(claims, list):
+                continue
+            for file in _resolve_owned_files(spec.parent, claims)[0]:
                 owners.setdefault(file, set()).add(spec)
                 claims_by_spec.setdefault(spec, set()).add(file)
 
@@ -666,17 +668,17 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
             errors.extend(verification.inspect_checks(root, spec, data, checks, report["revision"],
                                                       require_verified_by, qualify, report["verification"]))
             files, _ = _resolve_owned_files(spec.parent, data.get("owns", []))
-            for file in files:
-                prev = ownership.setdefault(file, spec)
-                if prev != spec:
-                    errors.append(f"Ownership conflict: '{file}' is already owned by '{prev}'")
             if strict and stage != "brief":
                 for ref in data.get("generated_artifacts", []):
                     file = (spec.parent / ref).resolve()
                     if not file.is_relative_to(root) or not file.is_file():
                         errors.append(f"generated_artifacts: missing generated file: {ref}")
                     else:
-                        ownership.setdefault(file, spec)
+                        files.append(file)
+            for file in files:
+                prev = ownership.setdefault(file, spec)
+                if prev != spec:
+                    errors.append(f"Ownership conflict: '{file}' is already owned by '{prev}'")
         if errors:
             failures[str(spec)] = errors
 

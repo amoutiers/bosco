@@ -92,6 +92,13 @@ class Scope(unittest.TestCase):
         self.write("api/out.py")
         self.check_cli("mod", ok=True)
 
+    def test_generated_ownership_is_order_independent(self):
+        self.write("z/api.contract.cue", CONTRACT.replace("out.py", "../src/core.py"))
+        self.write("src/core.py")
+        self.write("a/a.domain.cue", DOMAIN.replace("src/core", "../src/core"))
+        self.assertIn("COLLISION", self.check_cli("src/core.py")["codes"])
+        self.assertIn("COLLISION", self.check_cli(".")["codes"])
+
     def test_explicit_inherited_policy(self):
         self.write("common/a.policy.cue", POLICY + '#constraints: feature: {offline: {mode:"required", ...}, ...}')
         self.write("mod/b.policy.cue", POLICY.replace('"project"', '"local"', 1) + 'inherits:["../common/a.policy.cue"]')

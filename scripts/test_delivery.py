@@ -187,6 +187,8 @@ binding: {contention_files:["mod/shared.md"],contract_freeze:commands:["generate
             result = self.complete(result["job"])
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(self.advance(), result)
+        self.write("mod/stale.py")
+        self.assertEqual(self.advance()["status"], "BLOCKED")
 
     def test_bridge_rejection_nonzero(self):
         script = Path(__file__).with_name("run_feature.py")
