@@ -404,6 +404,7 @@ def validate_spec_content(
     # Unique local IDs within lists
     for list_field, key_field in (
         ("rules", "id"),
+        ("requirements", "id"),
         ("decisions", "id"),
         ("scenarios", "id"),
         ("invariants", "id"),
@@ -419,6 +420,12 @@ def validate_spec_content(
                     if val in seen:
                         errors.append(f"{list_field}[{idx}].{key_field}: duplicate identifier {val!r}")
                     seen.add(val)
+
+    scenario_ids = {sc["id"] for sc in data.get("scenarios", [])}
+    for req in data.get("requirements", []):
+        for sc in req["scenarios"]:
+            if sc not in scenario_ids:
+                errors.append(f"Requirement {req['id']} references missing scenario {sc}")
 
     if require_verified_by and spec_type == "feature":
         for idx, sc in enumerate(data.get("scenarios") or []):
@@ -523,10 +530,13 @@ def _scope(root, targets):
     index = {}
     owners = {}
     claims_by_spec = {}
+    identities = {}
     for spec in discover_specs(root):
         data, _ = export_cue_json(_strip_package_line(spec.read_text(encoding="utf-8")))
         data = data or {}
         index[spec] = data
+        if isinstance(data.get("id"), str):
+            identities.setdefault((detect_spec_type(spec), data["id"]), set()).add(spec)
         owns = data.get("owns")
         if isinstance(owns, list):
             for file in _resolve_owned_files(spec.parent, owns)[0]:
@@ -555,6 +565,8 @@ def _scope(root, targets):
     while pending:
         spec = pending.pop()
         related = set(edges.get(spec, [])) | set(collect_ancestor_policies(spec, root))
+        if isinstance(index[spec].get("id"), str):
+            related.update(identities[(detect_spec_type(spec), index[spec]["id"])])
         for file in claims_by_spec.get(spec, ()):
             related.update(owners[file])
         for other in (related & index.keys()) - selected:
@@ -569,7 +581,7 @@ def _error_code(message):
         ("Unowned", "UNOWNED"), ("No governing", "EMPTY"), ("Validation target", "TARGET"),
         ("generated_artifacts", "ARTIFACT"), ("Budget", "BUDGET"), ("Placement", "PLACEMENT"),
         ("owns[", "OWNERSHIP"), ("Verification", "VERIFICATION"), ("Duplicate", "DUPLICATE"),
-        ("depends_on[", "REFERENCE"), ("inherits[", "REFERENCE"), ("contracts[", "REFERENCE"),
+        ("Requirement ", "REFERENCE"), ("depends_on[", "REFERENCE"), ("inherits[", "REFERENCE"), ("contracts[", "REFERENCE"),
     ):
         if message.startswith(prefix):
             return code
@@ -633,6 +645,8 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
     ignore = DEFAULT_UNOWNED_IGNORE_GLOBS + list(budgets.get("unowned_ignore_globs") or [])
     unmanaged = binding.get("unmanaged_globs", [])
     ownership = {}
+    ids = {}
+    report["contracts"] = []
     governed = {p.parent for p in specs if detect_spec_type(p) != "policy"}
     for spec in specs:
         errors, data = validate_spec_content(
@@ -640,6 +654,15 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
             require_verified_by=require_verified_by, binding_override=binding,
         )
         if data:
+            identity = (data["type"], data["id"])
+            if identity in ids:
+                errors.append(f"Duplicate spec identity {identity}, first declared in {ids[identity]}")
+            ids.setdefault(identity, spec)
+            if data["type"] == "contract":
+                report["contracts"].append(dict(
+                    id=data["id"], consumers=data["consumers"], compatibility=data["compatibility"],
+                    referenced_by=sorted(p.relative_to(root).as_posix() for p, refs in edges.items() if spec in refs),
+                ))
             errors.extend(verification.inspect_checks(root, spec, data, checks, report["revision"],
                                                       require_verified_by, qualify, report["verification"]))
             files, _ = _resolve_owned_files(spec.parent, data.get("owns", []))

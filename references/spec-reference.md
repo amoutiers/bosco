@@ -170,3 +170,36 @@ The coordinator trusts agent receipts and harness isolation. It checks Git
 revisions, file lists, integration, generated file existence and structural
 validation. It cannot sandbox a shell tool or independently attest external
 test results. Full qualification separately requires the evidence protocol.
+
+## 8. Lifecycle and migration
+
+The release version also identifies the schema. Upgrade from 0.1.0 in a
+clean branch. Retain the original commit and acceptance results. Validate
+the existing files, resolve duplicate project-wide `(type,id)` pairs, then
+convert ambiguous string references before enabling qualification. Existing
+`must` and `must_not` remain valid. Give individually tracked requirements
+permanent local IDs with a scenario link, for example:
+
+```cue
+requirements: [{id:"REQ-01", statement:"Emit one record.", scenarios:["SC-01"]}]
+```
+
+* Identify clauses by spec type, stable spec ID and local ID. Preserve IDs
+  through moves and wording changes. Never renumber or recycle retired IDs.
+  For a semantic replacement allocate a new ID and record old and new IDs,
+  reason and acceptance revision in a decision or retirement commit.
+* Before moving or retiring a contract, inspect `contracts` in the JSON
+  report, including reverse paths, named external consumers and compatibility.
+  For coordinated changes approve the full consumer set together. For backward
+  compatibility run the old consumer tests. For versioned changes keep the old
+  interface until migration and sunset approval. Update paths, generated files,
+  checks and dependent implementations in the same delivery.
+* Amend policies only with approval. Revalidate all descendants, reopen stale
+  plans and rerun affected checks. On removal delete the obsolete live specs
+  and owned implementation together. Run full strict validation for dangling
+  references and unowned files. When removing the last capability, review the
+  intentional empty scope explicitly.
+* Preserve approved decisions, release identity, full Git revisions, test
+  inventory, outcomes and manual receipts in the project's retained acceptance
+  store. A local runner journal alone is temporary. Retrieve former specs with
+  `git show <revision>:<path>`. Keep only active specs in discovery.

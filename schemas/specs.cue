@@ -94,7 +94,14 @@ import (
 	verified_by?: #Verification
 }
 
+#Requirement: {
+    id: =~"^REQ-[0-9]{2,}$"
+    statement: #SafeText
+    scenarios: [...=~"^SC-[0-9]{2,}$"] & list.MinItems(1)
+}
+
 #FeatureSpec: {
+    requirements?: [...#Requirement]
 	type:        "feature"
 	id:          #KebabId
 	summary:     #Summary & #NoTodo
