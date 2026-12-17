@@ -169,8 +169,10 @@ bosco-validate <dir>
 # and reject orphan source files in spec-governed directories
 bosco-validate --strict --check-unowned <dir>
 
-# Optional flags: require verified_by on every SC-* scenario, or emit JSON
-bosco-validate --strict --check-unowned --require-verified-by --json <dir>
+# Optional flags: resolve all SC and INV references using the project inventory
+bosco-validate --strict --check-unowned --require-verified-by --evidence /path/to/checks.json --json <dir>
+# Require passing results on the current clean revision
+bosco-validate --qualify --evidence /path/to/checks.json <dir>
 ```
 
 Exit codes: `0` when all discovered specs pass; `1` when any check fails.

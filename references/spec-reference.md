@@ -92,3 +92,37 @@ files. Use `--stage brief` before generation.
 relative to the project. Each diagnostic carries a stable code, path and
 human message. Use codes for automation. A successful schema-only check in
 an unmanaged repository gives no coverage guarantee.
+
+## 6. Verification protocol
+
+Scenario and invariant `verified_by` accept a string or a single object.
+Use `{kind:"test", target:"suite::case", file:"tests/core.py"}`.
+Kinds are `file`, `test`, `suite`, `visual`, `manual` and `native`. Paths
+are relative to the project root. A file reference names its path in
+`target`. Other kinds use the project's stable name and optional source file.
+For 0.1 strings, `::` denotes a named test, otherwise a slash or dot denotes
+a file and a bare name denotes a test. Migrate ambiguous names explicitly.
+
+Project CI discovers enabled checks with its own framework and exports a
+JSON array outside the working tree. Match the entire normalized reference
+exactly once. For example, for an immutable source snapshot:
+
+```json
+[{"ref":{"kind":"test","target":"suite::case","file":"tests/core.py"},
+  "revision":"snapshot-42","resolved":true,"outcome":"PASS"}]
+```
+
+Record missing or renamed checks as unresolved. Record disabled checks as
+`DISABLED`. Other outcomes are `PASS`, `FAIL`, `NOT_RUN`, `BLOCKED` and
+`SKIPPED`. For manual or visual checks the integration retains the operator
+receipt or capture and reports the observed outcome. Bosco trusts this
+producer and never executes commands in a spec or evidence file.
+
+* Basic validation reports declarations and existing file targets.
+* `--require-verified-by` requires resolution. Supply `--evidence results.json`
+  for named checks. Use `NOT_RUN` for discovery without execution.
+* `--qualify --evidence results.json` requires strict delivery coverage,
+  a nonempty check set and current PASS for every selected SC and INV.
+  Git projects require a clean tree and the full HEAD hash. Supply
+  `--revision snapshot-42` for immutable exports without Git. Stale evidence
+  retains its original outcome in JSON. Re-run after any revision change.

@@ -28,6 +28,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import verification
+
 SPEC_TYPES = ("policy", "feature", "domain", "contract", "data", "ui", "ops")
 SPEC_SUFFIX_RE = re.compile(r"\.(" + "|".join(SPEC_TYPES) + r")\.cue$")
 SCHEMA_DEF_BY_TYPE = {
@@ -575,9 +577,9 @@ def _error_code(message):
 
 
 def validate_report(targets, repo_root=None, strict=False, require_verified_by=False,
-                    check_unowned=False, stage="delivery"):
+                    check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False):
     failures = {}
-    report = dict(checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
+    report = dict(verification=[], revision=None, checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
     valid = []
     for path in targets:
         if not path.exists():
@@ -591,7 +593,17 @@ def validate_report(targets, repo_root=None, strict=False, require_verified_by=F
                 failures[str(path)] = ["Validation target outside project root."]
         valid = [p for p in valid if p.is_relative_to(root)]
         if valid:
-            _validate_project(report, root, valid, strict, require_verified_by, check_unowned, stage)
+            checks = {}
+            try:
+                checks = verification.read_evidence(evidence)
+                if qualify or evidence:
+                    report["revision"] = verification.current_revision(root, revision)
+            except (OSError, ValueError, TypeError) as exc:
+                failures.setdefault(str(root), []).append(f"Verification evidence: {exc}")
+            _validate_project(report, root, valid, strict or qualify, require_verified_by or qualify,
+                              check_unowned or qualify, stage, checks, qualify)
+            if qualify and not report["verification"]:
+                failures.setdefault(str(root), []).append("Verification requires at least one check.")
     report["diagnostics"] = [
         dict(path=path, code=_error_code(msg), message=msg)
         for path, messages in failures.items() for msg in messages
@@ -609,7 +621,7 @@ def _local_root(target):
     return folder
 
 
-def _validate_project(report, root, targets, strict, require_verified_by, check_unowned, stage):
+def _validate_project(report, root, targets, strict, require_verified_by, check_unowned, stage, checks, qualify):
     failures = report["failures"]
     specs, edges = _scope(root, targets)
     report["specs"] = [s.relative_to(root).as_posix() for s in specs]
@@ -628,6 +640,8 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
             require_verified_by=require_verified_by, binding_override=binding,
         )
         if data:
+            errors.extend(verification.inspect_checks(root, spec, data, checks, report["revision"],
+                                                      require_verified_by, qualify, report["verification"]))
             files, _ = _resolve_owned_files(spec.parent, data.get("owns", []))
             for file in files:
                 prev = ownership.setdefault(file, spec)
@@ -703,6 +717,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Require verified_by on every feature scenario.",
     )
+    parser.add_argument("--evidence", type=Path, help="Project JSON inventory and execution results.")
+    parser.add_argument("--revision", help="Expected HEAD or immutable source snapshot ID.")
+    parser.add_argument("--qualify", action="store_true", help="Require strict coverage and current PASS results.")
     parser.add_argument("--stage", choices=["brief", "freeze", "delivery"], default="delivery")
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON report.")
     args = parser.parse_args(argv)
@@ -712,8 +729,10 @@ def main(argv: list[str] | None = None) -> int:
         print(identity())
         return 0
     targets = [Path(p) for p in args.paths]
+    if args.qualify and args.stage != "delivery":
+        parser.error("--qualify requires --stage delivery")
     report = validate_report(targets, args.repo_root, args.strict, args.require_verified_by,
-                             args.check_unowned, args.stage)
+                             args.check_unowned, args.stage, args.evidence, args.revision, args.qualify)
     failures = report["failures"]
     checked = report["checked"]
     if args.json:

@@ -79,13 +79,19 @@ import (
 	rationale: #SafeText
 }
 
+#Verification: #SafeString | {
+    kind: "file" | "test" | "suite" | "visual" | "manual" | "native"
+    target: #SafeString
+    file?: #SafeString
+}
+
 #Scenario: {
 	id:           =~"^SC-[0-9]{2,}$"
 	title:        string & strings.MinRunes(3) & #NoTodo
 	given:        string & strings.MinRunes(3) & #NoTodo
 	when:         string & strings.MinRunes(3) & #NoTodo
 	then:         [...string & strings.MinRunes(3) & #NoTodo] & list.MinItems(1)
-	verified_by?: #SafeString
+	verified_by?: #Verification
 }
 
 #FeatureSpec: {
@@ -115,7 +121,7 @@ import (
 	id:          =~"^INV-[0-9]{2,}$"
 	must?:       #SafeText
 	must_not?:   #SafeText
-	verified_by: #SafeString
+	verified_by: #Verification
 
 	// Require at least one normative clause (`must` or `must_not`).
 	_hasClause: (must != _|_ || must_not != _|_) & true
