@@ -36,6 +36,7 @@ import (
 }
 
 #ProjectBinding: {
+	unmanaged_globs?: [...#SafeString]
 	contention_files?: [...#SafeString]
 	contract_freeze?: {
 		commands?: [...#SafeString]

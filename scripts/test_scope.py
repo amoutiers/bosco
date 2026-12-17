@@ -1,0 +1,108 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+DOMAIN = '''type: "domain"
+id: "core"
+summary: "Core calculation."
+owner: "domain"
+owns: ["src/core.py"]
+invariants: [{id:"INV-01",must:"Stable output.",verified_by:"core_test"}]
+errors: []
+done_when: ["Tests pass."]
+'''
+FEATURE = '''type:"feature"
+id:"entry"
+owner:"lead"
+summary:"Entry point"
+scenarios:[{id:"SC-01",title:"run",given:"input",when:"run",then:["output"],verified_by:"missing.py"}]
+done_when:["Tests pass."]
+'''
+POLICY = '''type:"policy"
+id:"project"
+scope:"project"
+summary:"Project rules."
+rules:[{id:"POL-01",severity:"must",statement:"Stay offline."}]
+'''
+CONTRACT = '''type:"contract"
+id:"api"
+producer:"core"
+consumers:["view"]
+transport:"library"
+summary:"Library API"
+operations:[{name:"call",kind:"function"}]
+compatibility:policy:"coordinated"
+error_model:{format:"code",codes:[]}
+generated_artifacts:["out.py"]
+done_when:["Tests pass."]
+'''
+
+
+class Scope(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        (self.root / ".git").mkdir()
+
+    def write(self, name, content=""):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        return path
+
+    def check_cli(self, target, *flags, ok=False):
+        result = subprocess.run([sys.executable, Path(__file__).with_name("validate_specs.py").resolve(),
+                                 "--json", "--strict", "--check-unowned", target, *flags],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_nested_target(self):
+        self.write("mod/a.domain.cue", DOMAIN)
+        self.write("mod/src/core.py")
+        self.write("mod/src/a.test.py")
+        self.write("mod/src/orphan.py")
+        for path in ("mod/src", "mod/src/orphan.py"):
+            data = self.check_cli(path)
+            self.assertEqual(data["unowned"], ["mod/src/orphan.py"])
+            self.assertIn("UNOWNED", data["codes"])
+        data = self.check_cli("mod/src/core.py", ok=True)
+        self.assertIn("mod/src/core.py", data["covered"])
+        self.assertIn("mod/src/a.test.py", self.check_cli("mod/src/a.test.py", ok=True)["excluded"])
+
+    def test_cross_module(self):
+        self.write("mod/a.domain.cue", DOMAIN)
+        self.write("mod/src/core.py")
+        self.write("else/b.domain.cue", DOMAIN.replace("src/", "../mod/src/").replace('"core"', '"other"'))
+        self.assertIn("COLLISION", self.check_cli("mod/src/core.py")["codes"])
+
+    def test_transitive(self):
+        self.write("mod/a.feature.cue", FEATURE + 'contracts:["../api/api.contract.cue"]')
+        self.write("api/api.contract.cue", CONTRACT + 'depends_on:["../core/a.domain.cue"]')
+        core = self.write("core/a.domain.cue", DOMAIN + 'depends_on:["../mod/a.feature.cue"]')
+        self.write("core/src/core.py")
+        self.assertIn("CYCLE", self.check_cli("mod")["codes"])
+        core.write_text(DOMAIN)
+        self.check_cli("mod", "--stage", "brief", ok=True)
+        self.assertIn("ARTIFACT", self.check_cli("mod")["codes"])
+        self.write("api/out.py")
+        self.check_cli("mod", ok=True)
+
+    def test_explicit_inherited_policy(self):
+        self.write("common/a.policy.cue", POLICY + '#constraints: feature: {offline: {mode:"required", ...}, ...}')
+        self.write("mod/b.policy.cue", POLICY.replace('"project"', '"local"', 1) + 'inherits:["../common/a.policy.cue"]')
+        self.write("mod/a.feature.cue", FEATURE + 'offline:{mode:"optional",when_unavailable:"Degrade."}')
+        self.assertIn("CUE", self.check_cli("mod/a.feature.cue")["codes"])
+
+    def test_empty_and_opt_out(self):
+        self.write("legacy/src.py")
+        self.assertIn("EMPTY", self.check_cli("legacy")["codes"])
+        self.write(".agents/bosco.policy.cue", POLICY + 'binding: unmanaged_globs:["legacy/**"]')
+        data = self.check_cli("legacy/src.py", ok=True)
+        self.assertIn("legacy/src.py", data["excluded"])
+        self.write("new/core.py")
+        self.assertIn("EMPTY", self.check_cli("new")["codes"])

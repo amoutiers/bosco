@@ -74,3 +74,21 @@ Only spawn the agents whose spec types are affected (every agent uses `model: in
 - **`ui`** *(isolated worktree/share workspace)*: Triggered by `*.ui.cue`. Reads `*.policy.cue`, `*.feature.cue`, `*.contract.cue`, `*.ui.cue`.
 - **`ops`** *(isolated worktree/share workspace)*: Triggered by `*.ops.cue`. Reads `*.policy.cue`, `*.data.cue`, `*.contract.cue`, `*.ops.cue`.
 - **`verifier`** *(read-only, current workspace)*: Always runs last. Runs `bosco-validate --strict --check-unowned`, audits all touched specs against the final diff, and executes project verification gates.
+
+## 5. Targeted coverage
+
+Use one repository per invocation. Pass `--repo-root` for projects without
+Git or a root binding. Discovery indexes that root. Validation follows parent
+specs, peer ownership claims, transitive references and explicit policy
+`inherits`. A directory with any non-policy spec governs its subtree.
+`--check-unowned` fails on unclaimed files there and on targets with no
+governing spec. Explicitly exempt legacy areas with root binding
+`unmanaged_globs: ["legacy/**"]`. Default file ignores and budget ignores
+remain separate. Hidden and build directories are pruned from recursive
+ownership scans. Strict delivery and freeze require generated contract
+files. Use `--stage brief` before generation.
+
+`--json` lists selected specs, covered, excluded, unmanaged and unowned paths
+relative to the project. Each diagnostic carries a stable code, path and
+human message. Use codes for automation. A successful schema-only check in
+an unmanaged repository gives no coverage guarantee.
