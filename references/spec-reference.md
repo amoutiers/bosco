@@ -59,7 +59,7 @@ import "list"
   ```
   Additionally enforces:
   - **Acyclic spec dependency graph** across `depends_on` and `contracts`.
-  - **Exhaustive and exclusive ownership**. Paths in `contracts`, `depends_on`, and `inherits` are resolved relative to the spec. Entries in `owns` name files or use globs to match files. `--check-unowned` checks spec-governed directories and their subdirectories for unclaimed source files.
+  - **Exhaustive and exclusive ownership**. Paths in `contracts`, `depends_on`, and `inherits` are resolved relative to the spec. Entries in `owns` name files or use globs to match files. `--check-unowned` checks every requested subtree for unclaimed source files.
   - **Physical quality budgets** (`binding.quality_budgets`): `max_owns_per_spec`, `max_file_lines`, and `max_nesting_depth`.
 
 ## 4. Agent Roster & Spec-Driven Routing
@@ -81,9 +81,16 @@ Use one repository per invocation. Pass `--repo-root` for projects without
 Git or a root binding. Discovery indexes that root. Validation follows parent
 specs, peer ownership claims, transitive references and explicit policy
 `inherits`. A directory with any non-policy spec governs its subtree.
-`--check-unowned` fails on unclaimed files there and on targets with no
-governing spec. Explicitly exempt legacy areas with root binding
-`unmanaged_globs: ["legacy/**"]`. Default file ignores and budget ignores
+`--check-unowned` and `--qualify` reject unclaimed source files throughout
+each requested subtree. `UNOWNED` means a spec governs the directory.
+`UNMANAGED` means no spec governs it, including after the last spec was
+removed. A target with no coverage also reports `EMPTY`.
+
+When upgrading, claim each reported source or explicitly exempt legacy
+areas with root binding `unmanaged_globs: ["legacy/**"]`. Outside governed
+directories, an exact `verified_by.file` for a `test` or `suite` is excluded
+as a test harness. Inside governed directories it still needs ownership.
+Default file ignores and budget ignores
 remain separate. Hidden and build directories are pruned from recursive
 ownership scans. Strict delivery and freeze require generated contract
 files. Use `--stage brief` before generation.
@@ -197,7 +204,8 @@ requirements: [{id:"REQ-01", statement:"Emit one record.", scenarios:["SC-01"]}]
 * Amend policies only with approval. Revalidate all descendants, reopen stale
   plans and rerun affected checks. On removal delete the obsolete live specs
   and owned implementation together. Run full strict validation for dangling
-  references and unowned files. When removing the last capability, review the
+  spec references and unclaimed sources. Also check imports and other runtime
+  references with project tools. When removing the last capability, review the
   intentional empty scope explicitly.
 * Preserve approved decisions, release identity, full Git revisions, test
   inventory, outcomes and manual receipts in the project's retained acceptance

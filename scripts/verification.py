@@ -14,6 +14,14 @@ def normalize(ref):
     return ref
 
 
+def test_file(root, ref):
+    """Only explicit test and suite source paths identify external test harnesses."""
+    if (isinstance(ref, dict) and ref.get("kind") in ("test", "suite")
+            and isinstance(ref.get("file"), str) and ref["file"]):
+        return (root / ref["file"]).resolve()
+    return None
+
+
 def read_evidence(path):
     if not path:
         return {}
