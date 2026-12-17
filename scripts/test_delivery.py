@@ -1,6 +1,7 @@
 import ast
 import asyncio
 import io
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -27,7 +28,7 @@ class TestInstallation(unittest.TestCase):
                     target.symlink_to(original)
                 original.write_text("custom configuration")
                 with patch.object(install.Path, "home", return_value=root):
-                    with patch.object(install.shutil, "which", return_value=None):
+                    with patch.dict(os.environ, {"CODEX_HOME": str(root / ".codex")}), patch.object(install.shutil, "which", return_value=None):
                         with self.assertRaises((FileExistsError, SystemExit)):
                             install.install_codex([role])
                 self.assertEqual(target.is_symlink(), kind == "link")
