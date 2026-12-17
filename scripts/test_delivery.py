@@ -9,6 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import install
+import subprocess
+import json
+import delivery
+import test_scope
 
 
 class TestInstallation(unittest.TestCase):
@@ -58,37 +62,142 @@ class TestInstallation(unittest.TestCase):
 
 
 class TestWorkflow(unittest.TestCase):
-    def test_blocked_stage_stops_delivery_and_failed_verification_exits(self) -> None:
+    write = test_scope.Scope.write
+
+    def git(self, *args, root=None):
+        return subprocess.check_output(["git", "-C", root or self.root, *args], text=True).strip()
+
+    def setUp(self):
+        test_scope.Scope.setUp(self)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.write(".agents/bosco.policy.cue", test_scope.POLICY + '''
+binding: {contention_files:["mod/shared.md"],contract_freeze:commands:["generate"]}
+''')
+        self.write("mod/a.feature.cue", test_scope.FEATURE)
+        self.write("mod/a.contract.cue", test_scope.CONTRACT)
+        self.git("add", ".")
+        self.git("commit", "-qm", "base")
+        self.args = dict(run_id="one", goal="Implement", feature_dir="mod", roles=["domain", "adapters", "client"])
+        self.steps = ["domain", "adapters", "freeze", "client", "integration", "verifier"]
+
+    def advance(self, **args):
+        return delivery.advance(self.root, {"run_id": "one", **args})
+
+    def reply(self, job, **reply):
+        return self.advance(token=job["token"], reply=reply)
+
+    def start(self):
+        challenge = self.advance(**self.args)["job"]
+        self.assertEqual(challenge["step"], "challenger")
+        waiting = self.reply(challenge, verdict="APPROVE", blocking_findings=[])
+        self.assertEqual(waiting["status"], "NOT_RUN")
+        self.assertEqual(self.advance(approval="other"), waiting)
+        return self.advance(approval=waiting["scope"])
+
+    def complete(self, job, fail=False, generate=True, shared=False):
+        step = job["step"]
+        if step == "verifier":
+            return self.reply(job, verdict="FAIL" if fail else "PASS", revision=job["revision"],
+                              blocking_findings=["bad logic"] if fail else [],
+                              checks_run=["bosco-validate --strict --check-unowned"])
+        work = Path(job["worktree"])
+        if step in delivery.ROLES:
+            self.assertNotEqual(work, self.root)
+            (work / "mod" / ("shared.md" if shared else step + ".md")).write_text(job["token"])
+        else:
+            for h in reversed(json.loads(job["prompt"].split("\n")[-1])["history"]):
+                if h["step"] not in delivery.ROLES:
+                    break
+                self.git("cherry-pick", h["reply"]["commit"])
+            if step == "freeze" and generate:
+                self.write("mod/out.py")
+        self.git("add", ".", root=work)
+        if self.git("status", "--porcelain", root=work):
+            self.git("commit", "-qm", step, root=work)
+        return self.reply(job, status="done", checks_run=["generate"], commit=delivery.head(work),
+                          changed_files=self.git("diff", "--name-only", job["revision"], "HEAD", root=work).splitlines())
+
+    def test_rejection_and_pending_recovery(self):
+        job = self.advance(**self.args)["job"]
+        self.assertEqual(self.advance()["pending"], job)
+        self.assertEqual(self.reply(job, verdict="REVISE")["status"], "FAIL")
+        self.assertEqual(self.advance()["status"], "FAIL")
+
+    def test_material_change_reopens_approval(self):
+        challenge = self.advance(**self.args)["job"]
+        waiting = self.reply(challenge, verdict="APPROVE", blocking_findings=[])
+        self.assertEqual(self.advance(approval=waiting["scope"], roles=["ui"])["status"], "BLOCKED")
+        self.write("mod/a.contract.cue", test_scope.CONTRACT + '\nnotes:"revised"')
+        self.git("commit", "-qam", "new contract")
+        self.assertEqual(self.advance(approval=waiting["scope"])["status"], "BLOCKED")
+
+    def test_unverified_pass_and_not_run(self):
+        self.args.update(verify_only=True, roles=[])
+        waiting = self.advance(**self.args)
+        job = self.advance(approval=waiting["scope"])["job"]
+        self.assertEqual(self.reply(job, verdict="PASS")["status"], "BLOCKED")
+        waiting = self.advance(**dict(self.args, run_id="two"))
+        job = self.advance(run_id="two", approval=waiting["scope"])["job"]
+        self.assertEqual(self.advance(run_id="two", token=job["token"], reply=dict(verdict="NOT_RUN"))["status"], "NOT_RUN")
+
+    def test_blocked_stops_each_stage(self):
+        for i, stage in enumerate(self.steps):
+            with self.subTest(stage=stage):
+                if i:
+                    self.tearDown()
+                    self.setUp()
+                result = self.start()
+                for step in self.steps[:i]:
+                    result = self.complete(result["job"])
+                self.assertEqual(result["job"]["step"], stage)
+                self.assertEqual(self.reply(result["job"], status="blocked")["status"], "BLOCKED")
+                self.assertEqual(self.advance()["status"], "BLOCKED")
+
+    def test_resume_and_correction_limit(self):
+        result = self.start()
+        for _ in range(3):
+            for step in self.steps:
+                self.assertEqual(result["job"]["step"], step)
+                self.assertEqual(self.advance()["pending"], result["job"])
+                result = self.complete(result["job"], fail=True)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertEqual(result["rounds"], 2)
+
+    def test_concurrent_edit(self):
+        job = self.start()["job"]
+        self.write("concurrent.md", "preserve")
+        self.assertEqual(self.complete(job)["status"], "BLOCKED")
+        self.assertEqual((self.root / "concurrent.md").read_text(), "preserve")
+
+    def test_shared_edit(self):
+        self.assertEqual(self.complete(self.start()["job"], shared=True)["status"], "BLOCKED")
+
+    def test_failed_generation(self):
+        result = self.start()
+        for _ in range(3):
+            result = self.complete(result["job"], generate=False)
+        self.assertIn("generation failed", result["reason"])
+
+    def test_pass_is_terminal(self):
+        result = self.start()
+        for step in self.steps:
+            self.assertEqual(result["job"]["step"], step)
+            result = self.complete(result["job"])
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(self.advance(), result)
+
+    def test_bridge_rejection_nonzero(self):
         script = Path(__file__).with_name("run_feature.py")
         code = compile(script.read_text(), str(script), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
-        stages = [
-            "Worker: domain", "Worker: adapters", "Lead: Contract Freeze",
-            "Worker: client", "Lead: Final Integration", "Independent Verifier",
-        ]
-        for failing in [*stages, None]:
-            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as tmp:
-                calls = []
 
-                async def agent(role, **kwargs):
-                    calls.append(role)
-                    if role == "Independent Verifier":
-                        return {"verdict": "FAIL" if role == failing else "PASS"}
-                    return {"role": role, "status": "blocked" if role == failing else "done",
-                            "handoff_notes": "worker result"}
+        async def agent(**kwargs):
+            self.assertEqual(kwargs["type_name"], "challenger")
+            return {"verdict": "REVISE", "blocking_findings": ["scope"]}
 
-                async def parallel(items, call):
-                    return [await call(item) for item in items]
-
-                scope = dict(
-                    WORKSPACES=[tmp],
-                    args={"feature_dir": "feature", "goal": "Test", "roles": ["domain", "adapters", "client"]},
-                    agent=agent, parallel=parallel, log=lambda _: None, phase=lambda _: None,
-                )
-                with redirect_stdout(io.StringIO()):
-                    if failing:
-                        with self.assertRaises(SystemExit) as exited:
-                            asyncio.run(eval(code, scope))
-                        self.assertNotIn(exited.exception.code, (0, None))
-                    else:
-                        asyncio.run(eval(code, scope))
-                self.assertEqual(calls, stages[:stages.index(failing) + 1] if failing else stages)
+        scope = dict(__file__=str(script), WORKSPACES=[str(self.root)], args=self.args,
+                     agent=agent, phase=lambda _: None)
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as exited:
+            asyncio.run(eval(code, scope))
+        self.assertEqual(exited.exception.code, 1)

@@ -16,20 +16,21 @@ You own end-to-end feature delivery using colocated typed specifications and spe
 2. **Phase 1: Intent & Contract Spec-First**:
    - Author or update only `*.feature.cue` (user intent, scenarios, edge cases, degraded/offline behavior, acceptance criteria) and `*.contract.cue` (explicit producer/consumer boundary) in the target capability directory, conforming strictly to Bosco `schemas/specs.cue` and any inherited `#constraints` from ancestor `*.policy.cue` files.
    - If the change is complex or cross-cutting, delegate a single read-only audit to `challenger` before asking the user for approval.
-   - Present a concise summary of the spec diff, the agents to be spawned (derived strictly from the touched spec types), and wait for **one explicit user Go** before writing production code.
+   - Present a concise summary of the spec diff, the agents to be spawned (chosen from approved work including layers awaiting specs), and wait for **one explicit user Go** before writing production code.
 3. **Phase 2: Wave-Based Delegation**:
-   - Route workers strictly by spec types affected:
-     - `*.domain.cue` -> `domain` (isolated `share` workspace)
-     - `*.data.cue` or implementing `*.contract.cue` -> `adapters` (`share` workspace)
-     - Consuming `*.contract.cue` / client state -> `client` (`share` workspace)
-     - `*.ui.cue` -> `ui` (`share` workspace)
-     - `*.ops.cue` -> `ops` (`share` workspace)
+   - Use the shared delivery protocol and route the approved layers, including new specs:
+     - `*.domain.cue` -> `domain` (detached worktree)
+     - `*.data.cue` or implementing `*.contract.cue` -> `adapters` (detached worktree)
+     - Consuming `*.contract.cue` / client state -> `client` (detached worktree)
+     - `*.ui.cue` -> `ui` (detached worktree)
+     - `*.ops.cue` -> `ops` (detached worktree)
    - Never ask two workers to edit the same file or any contention file.
-   - Run upstream waves in parallel (e.g. `domain` + `ui` stories/mocks), then synchronize on **Contract Freeze**: integrate/generate contract artifacts, update contention files, and unblock downstream consumers (`client`, `ui`, `ops`).
+   - Serialize worker handoffs and enforce **Contract Freeze**: integrate/generate contract artifacts, update contention files, and unblock downstream consumers (`client`, `ui`, `ops`).
 4. **Phase 3: Integration & Verification**:
-   - Merge worker changes cleanly into the feature branch, update contention files and architecture/contract registries.
+   - Integrate only authorized worker changes into the isolated delivery checkout, update contention files and architecture/contract registries.
    - Invoke `verifier` (read-only, `inherit` workspace) to run `bosco-validate --strict --check-unowned`, audit spec-to-code conformance and structural anti-spaghetti rules, and run the project's full verification gates.
    - Allow at most **2 targeted fix rounds** on verifier findings; escalate to the user if blocked after 2 rounds.
+   - Reopen approval on changed policy, intent, scope or contract. Stop on BLOCKED or NOT_RUN. Reconcile any pending job before resuming.
    - Ensure every touched spec reflects the final delivered behavior before reporting completion.
 
 ## Non-Negotiable Rules
