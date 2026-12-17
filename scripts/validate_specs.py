@@ -166,10 +166,23 @@ def collect_ancestor_policies(spec_path: Path, repo_root: Path | None) -> list[P
             for p in sorted(folder.glob("*.policy.cue")):
                 add(p)
 
+    for policy in policies:
+        data, _ = export_cue_json(policy.read_text(encoding="utf-8"))
+        refs = (data or {}).get("inherits", [])
+        if isinstance(refs, list):
+            for ref in refs:
+                if isinstance(ref, str):
+                    inherited = (policy.parent / ref).resolve()
+                    if inherited.is_file() and detect_spec_type(inherited) == "policy" and (
+                        not repo_root or inherited.is_relative_to(repo_root.resolve())
+                    ):
+                        add(inherited)
     return policies
 
 
 def export_cue_json(cue_text: str) -> tuple[dict[str, Any] | None, str | None]:
+    if error := _ensure_cue_available():
+        return None, error
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "target.cue"
         target.write_text(cue_text, encoding="utf-8")
@@ -199,7 +212,15 @@ def load_project_binding(repo_root: Path | None) -> dict[str, Any]:
     if err or not isinstance(data, dict):
         return {}
     binding = data.get("binding")
-    return binding if isinstance(binding, dict) else {}
+    if not isinstance(binding, dict):
+        return {}
+    budgets = binding.get("quality_budgets")
+    for obj, keys in ((binding, ["unmanaged_globs"]), (budgets, ["unowned_ignore_globs", "budget_ignore_globs"])):
+        if isinstance(obj, dict):
+            for key in keys:
+                if not isinstance(obj.get(key), list) or not all(isinstance(v, str) for v in obj[key]):
+                    obj.pop(key, None)
+    return binding
 
 
 def _run_cue_vet(
@@ -434,12 +455,22 @@ def validate_spec_content(
         base_dir = spec_path.resolve().parent
         for field in ("contracts", "depends_on", "inherits"):
             for idx, ref in enumerate(data.get(field) or []):
-                if not (base_dir / ref).resolve().exists():
+                path = (base_dir / ref).resolve()
+                if repo_root and not path.is_relative_to(repo_root.resolve()):
+                    errors.append(f"{field}[{idx}]: reference outside project: {ref}")
+                elif field in ("inherits", "contracts") and detect_spec_type(path) != {"inherits":"policy", "contracts":"contract"}[field]:
+                    errors.append(f"{field}[{idx}]: wrong specification type: {ref}")
+                elif not path.is_file():
                     errors.append(f"{field}[{idx}]: referenced path does not exist: {ref}")
 
         if isinstance(owns, list) and owns:
             owned_files, own_errs = _resolve_owned_files(base_dir, owns)
             errors.extend(own_errs)
+            if repo_root:
+                for file in owned_files:
+                    if not file.is_relative_to(repo_root.resolve()):
+                        errors.append(f"owns[...]: file outside project: {file}")
+                owned_files = [f for f in owned_files if f.is_relative_to(repo_root.resolve())]
 
             max_lines = budgets.get("max_file_lines")
             max_depth = budgets.get("max_nesting_depth")
@@ -485,110 +516,176 @@ def discover_specs(target: Path) -> list[Path]:
     return specs
 
 
-def validate_paths(
-    targets: list[Path],
-    repo_root: Path | None = None,
-    strict: bool = False,
-    require_verified_by: bool = False,
-    check_unowned: bool = False,
-) -> dict[str, list[str]]:
-    all_specs: list[Path] = []
-    results: dict[str, list[str]] = {}
-    for t in targets:
-        if not t.exists():
-            results[str(t)] = ["Validation target does not exist."]
+def _scope(root, targets):
+    """Index the project once. Select ancestors, dependencies and competing owners."""
+    index = {}
+    owners = {}
+    claims_by_spec = {}
+    for spec in discover_specs(root):
+        data, _ = export_cue_json(_strip_package_line(spec.read_text(encoding="utf-8")))
+        data = data or {}
+        index[spec] = data
+        owns = data.get("owns")
+        if isinstance(owns, list):
+            for file in _resolve_owned_files(spec.parent, owns)[0]:
+                owners.setdefault(file, set()).add(spec)
+                claims_by_spec.setdefault(spec, set()).add(file)
+
+    selected = set()
+    for spec in index:
+        if any(spec.is_relative_to(t) or t.is_relative_to(spec.parent) for t in targets):
+            selected.add(spec)
+    for file, claims in owners.items():
+        if any(file.is_relative_to(t) for t in targets):
+            selected.update(claims)
+    if (root / ".agents/bosco.policy.cue").is_file():
+        selected.add(root / ".agents/bosco.policy.cue")
+
+    edges = {}
+    for spec, data in index.items():
+        edges[spec] = []
+        for field in ("depends_on", "contracts", "inherits"):
+            refs = data.get(field)
+            if isinstance(refs, list):
+                edges[spec].extend((spec.parent / ref).resolve() for ref in refs if isinstance(ref, str))
+
+    pending = list(selected)
+    while pending:
+        spec = pending.pop()
+        related = set(edges.get(spec, [])) | set(collect_ancestor_policies(spec, root))
+        for file in claims_by_spec.get(spec, ()):
+            related.update(owners[file])
+        for other in (related & index.keys()) - selected:
+            selected.add(other)
+            pending.append(other)
+    return sorted(selected), edges
+
+
+def _error_code(message):
+    for prefix, code in (
+        ("CUE", "CUE"), ("Dependency cycle", "CYCLE"), ("Ownership conflict", "COLLISION"),
+        ("Unowned", "UNOWNED"), ("No governing", "EMPTY"), ("Validation target", "TARGET"),
+        ("generated_artifacts", "ARTIFACT"), ("Budget", "BUDGET"), ("Placement", "PLACEMENT"),
+        ("owns[", "OWNERSHIP"), ("Verification", "VERIFICATION"), ("Duplicate", "DUPLICATE"),
+        ("depends_on[", "REFERENCE"), ("inherits[", "REFERENCE"), ("contracts[", "REFERENCE"),
+    ):
+        if message.startswith(prefix):
+            return code
+    return "INVALID"
+
+
+def validate_report(targets, repo_root=None, strict=False, require_verified_by=False,
+                    check_unowned=False, stage="delivery"):
+    failures = {}
+    report = dict(checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
+    valid = []
+    for path in targets:
+        if not path.exists():
+            failures[str(path)] = ["Validation target does not exist."]
         else:
-            all_specs.extend(discover_specs(t))
-    all_specs = sorted(set(p.resolve() for p in all_specs))
+            valid.append(path.resolve())
+    if valid:
+        root = (repo_root or find_repo_root(valid[0]) or _local_root(valid[0])).resolve()
+        for path in valid:
+            if not path.is_relative_to(root):
+                failures[str(path)] = ["Validation target outside project root."]
+        valid = [p for p in valid if p.is_relative_to(root)]
+        if valid:
+            _validate_project(report, root, valid, strict, require_verified_by, check_unowned, stage)
+    report["diagnostics"] = [
+        dict(path=path, code=_error_code(msg), message=msg)
+        for path, messages in failures.items() for msg in messages
+    ]
+    report["codes"] = sorted({d["code"] for d in report["diagnostics"]})
+    return report
 
-    if repo_root is None and all_specs:
-        repo_root = find_repo_root(all_specs[0])
 
-    binding = load_project_binding(repo_root)
-    budgets = binding.get("quality_budgets") if isinstance(binding, dict) else {}
-    budgets = budgets if isinstance(budgets, dict) else {}
+def _local_root(target):
+    # A standalone module may have no VCS metadata.
+    folder = target if target.is_dir() else target.parent
+    for parent in (folder, *folder.parents):
+        if any(detect_spec_type(p) for p in parent.glob("*.cue")):
+            return parent
+    return folder
 
-    ownership_map: dict[Path, Path] = {}
-    governed_dirs: set[Path] = set()
-    dep_graph: dict[Path, list[Path]] = {}
-    spec_set = set(all_specs)
 
-    for spec_path in all_specs:
-        content = spec_path.read_text(encoding="utf-8")
-        errs, data = validate_spec_content(
-            spec_path,
-            content,
-            repo_root=repo_root,
-            strict=strict,
-            require_verified_by=require_verified_by,
-            binding_override=binding,
+def _validate_project(report, root, targets, strict, require_verified_by, check_unowned, stage):
+    failures = report["failures"]
+    specs, edges = _scope(root, targets)
+    report["specs"] = [s.relative_to(root).as_posix() for s in specs]
+    report["checked"] = len(specs)
+    binding = load_project_binding(root)
+    budgets = binding.get("quality_budgets", {})
+    if not isinstance(budgets, dict):
+        budgets = {}
+    ignore = DEFAULT_UNOWNED_IGNORE_GLOBS + list(budgets.get("unowned_ignore_globs") or [])
+    unmanaged = binding.get("unmanaged_globs", [])
+    ownership = {}
+    governed = {p.parent for p in specs if detect_spec_type(p) != "policy"}
+    for spec in specs:
+        errors, data = validate_spec_content(
+            spec, spec.read_text(encoding="utf-8"), repo_root=root, strict=strict,
+            require_verified_by=require_verified_by, binding_override=binding,
         )
-
-        if isinstance(data, dict):
-            base_dir = spec_path.parent
-            # Track spec-to-spec edges for cycle detection
-            edges: list[Path] = []
-            for field in ("depends_on", "contracts"):
-                for ref in data.get(field) or []:
-                    target = (base_dir / ref).resolve()
-                    if target in spec_set:
-                        edges.append(target)
-            dep_graph[spec_path] = edges
-
-            # Track ownership map & governed directories
-            owns = data.get("owns")
-            if isinstance(owns, list) and owns:
-                governed_dirs.add(base_dir)
-                resolved_files, _ = _resolve_owned_files(base_dir, owns)
-                for fpath in resolved_files:
-                    prev = ownership_map.get(fpath)
-                    if prev is not None and prev != spec_path:
-                        rel_f = fpath.name
-                        errs.append(f"Ownership conflict: '{rel_f}' is already owned by '{prev.name}'")
+        if data:
+            files, _ = _resolve_owned_files(spec.parent, data.get("owns", []))
+            for file in files:
+                prev = ownership.setdefault(file, spec)
+                if prev != spec:
+                    errors.append(f"Ownership conflict: '{file}' is already owned by '{prev}'")
+            if strict and stage != "brief":
+                for ref in data.get("generated_artifacts", []):
+                    file = (spec.parent / ref).resolve()
+                    if not file.is_relative_to(root) or not file.is_file():
+                        errors.append(f"generated_artifacts: missing generated file: {ref}")
                     else:
-                        ownership_map[fpath] = spec_path
+                        ownership.setdefault(file, spec)
+        if errors:
+            failures[str(spec)] = errors
 
-        if errs:
-            results[str(spec_path)] = errs
-
-    # Detect cycles across the spec dependency graph
-    for cycle in _detect_spec_cycles(dep_graph):
+    for cycle in _detect_spec_cycles({s: edges[s] for s in specs}):
         names = " -> ".join(p.name for p in cycle)
-        key = str(cycle[0])
-        results.setdefault(key, []).append(f"Dependency cycle detected: {names}")
+        failures.setdefault(str(cycle[0]), []).append(f"Dependency cycle detected: {names}")
 
-    # Exhaustive ownership check inside spec-governed directories
-    if check_unowned and governed_dirs:
-        unowned_ignores = DEFAULT_UNOWNED_IGNORE_GLOBS + list(budgets.get("unowned_ignore_globs") or [])
-        root_dir = repo_root.resolve() if repo_root else None
-        for gdir in sorted(governed_dirs):
-            base = root_dir if root_dir and gdir.is_relative_to(root_dir) else gdir
-            for root, dirs, files in os.walk(gdir):
-                folder = Path(root)
-                dirs[:] = sorted(
-                    d for d in dirs
-                    if d not in IGNORED_DIRS and not d.startswith(".") and folder / d not in governed_dirs
-                )
-                for name in sorted(files):
-                    entry = folder / name
-                    if name.startswith(".") or not entry.is_file() or entry.resolve() in ownership_map:
-                        continue
-                    rel_path = entry.relative_to(base).as_posix()
-                    if not _matches_any_glob(rel_path, unowned_ignores):
-                        results.setdefault(str(gdir), []).append(
-                            f"Unowned source file in spec-governed directory: '{rel_path}' "
-                            "is not listed in any spec 'owns:'"
-                        )
+    # Coverage is scoped to the requested files. External specs are vetted above.
+    for target in targets:
+        files = [target] if target.is_file() else []
+        if target.is_dir():
+            for folder, dirs, names in os.walk(target):
+                dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and not d.startswith(".")]
+                files.extend(Path(folder) / name for name in names if not name.startswith("."))
+        relevant = any(target.is_relative_to(g) or g.is_relative_to(target) for g in governed)
+        target_name = target.relative_to(root).as_posix() + ("/" if target.is_dir() else "")
+        exempt = _matches_any_glob(target_name, unmanaged)
+        for file in files:
+            rel = file.relative_to(root).as_posix()
+            if file.resolve() in ownership:
+                relevant = True
+                report["covered"].append(rel)
+            elif _matches_any_glob(rel, unmanaged) or _matches_any_glob(rel, ignore):
+                report["excluded"].append(rel)
+            elif any(file.is_relative_to(g) for g in governed):
+                report["unowned"].append(rel)
+            else:
+                report.setdefault("unmanaged", []).append(rel)
+        if check_unowned and not relevant and not exempt and detect_spec_type(target) != "policy":
+            failures.setdefault(str(target), []).append("No governing specification covers this target.")
+    for key in ("covered", "unowned", "excluded", "unmanaged"):
+        report[key] = sorted(set(report.get(key, [])))
+    if check_unowned:
+        for rel in report["unowned"]:
+            failures.setdefault(str(root / rel), []).append(
+                f"Unowned source file in spec-governed directory: '{rel}' is not listed in any spec 'owns:'"
+            )
 
-    return results
+
+def validate_paths(targets, repo_root=None, strict=False, require_verified_by=False, check_unowned=False):
+    return validate_report(targets, repo_root, strict, require_verified_by, check_unowned)["failures"]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate colocated typed CUE specs (*.<type>.cue).")
-    if "--version" in (sys.argv[1:] if argv is None else argv):
-        from doctor import identity
-        print(identity())
-        return 0
+    parser.add_argument("--version", action="store_true", help="Print release, schema and revision.")
     parser.add_argument("paths", nargs="*", default=["."], help="Files or directories to scan.")
     parser.add_argument("--repo-root", type=Path, default=None, help="Explicit repository root.")
     parser.add_argument(
@@ -606,32 +703,30 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Require verified_by on every feature scenario.",
     )
+    parser.add_argument("--stage", choices=["brief", "freeze", "delivery"], default="delivery")
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON report.")
     args = parser.parse_args(argv)
 
+    if args.version:
+        from doctor import identity
+        print(identity())
+        return 0
     targets = [Path(p) for p in args.paths]
-    all_specs: list[Path] = []
-    for t in targets:
-        all_specs.extend(discover_specs(t))
-    failures = validate_paths(
-        targets,
-        repo_root=args.repo_root,
-        strict=args.strict,
-        require_verified_by=args.require_verified_by,
-        check_unowned=args.check_unowned,
-    )
-
+    report = validate_report(targets, args.repo_root, args.strict, args.require_verified_by,
+                             args.check_unowned, args.stage)
+    failures = report["failures"]
+    checked = report["checked"]
     if args.json:
-        print(json.dumps({"checked": len(set(all_specs)), "failures": failures}, indent=2))
+        print(json.dumps(report, indent=2))
     else:
         if not failures:
-            print(f"OK: {len(set(all_specs))} CUE spec(s) validated.")
+            print(f"OK: {checked} CUE spec(s) validated.")
         else:
             for fpath, errs in failures.items():
                 print(f"FAIL: {fpath}")
                 for e in errs:
                     print(f"  - {e}")
-            print(f"FAILED: {len(failures)} error group(s) across {len(set(all_specs))} spec(s).")
+            print(f"FAILED: {len(failures)} error group(s) across {checked} spec(s).")
 
     return 1 if failures else 0
 
