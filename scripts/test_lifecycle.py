@@ -16,6 +16,7 @@ class Lifecycle(unittest.TestCase):
                 "-c", "user.email=fixture@example.invalid", *args], text=True).strip()
 
         git("init", "-q")
+        self.write(".agents/bosco.policy.cue", test_scope.POLICY + 'binding: unmanaged_globs:["missing.py"]')
         feature = self.write("app/a.feature.cue", test_scope.FEATURE + 'contracts:["../api/a.contract.cue"]')
         contract = self.write("api/a.contract.cue", test_scope.CONTRACT)
         self.write("api/out.py")

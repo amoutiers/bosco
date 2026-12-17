@@ -105,6 +105,40 @@ class Scope(unittest.TestCase):
         self.write("mod/a.feature.cue", FEATURE + 'offline:{mode:"optional",when_unavailable:"Degrade."}')
         self.assertIn("CUE", self.check_cli("mod/a.feature.cue")["codes"])
 
+    def test_retirement_cannot_hide_a_consumer(self):
+        ref = dict(kind="test", target="total", file="acceptance.py")
+        self.write("total/a.feature.cue", FEATURE.replace('"missing.py"', json.dumps(ref)))
+        self.write("acceptance.py")
+        spec = self.write("report/a.domain.cue", DOMAIN.replace("src/core.py", "client.py"))
+        client = self.write("report/client.py", "from report.api import fetch")
+        self.check_cli(".", ok=True)
+        spec.unlink()
+        self.write("checks.json", json.dumps([dict(ref=ref, revision="rev", resolved=True, outcome="PASS")]))
+        for target, flags in [(".", []), ("report", []), ("report/client.py", []),
+                              (".", ["--qualify", "--revision", "rev", "--evidence", "checks.json"])]:
+            with self.subTest(target=target, flags=flags):
+                data = self.check_cli(target, *flags)
+                self.assertEqual(data["unmanaged"], ["report/client.py"])
+                self.assertIn("UNMANAGED", data["codes"])
+        self.check_cli("total", ok=True)
+        self.check_cli("acceptance.py", ok=True)
+        client.unlink()
+        self.assertIn("acceptance.py", self.check_cli(".", ok=True)["excluded"])
+
+    def test_test_reference_does_not_replace_ownership(self):
+        ref = dict(kind="suite", target="total", file="app/runner.py")
+        self.write("app/a.feature.cue", FEATURE.replace('"missing.py"', json.dumps(ref)))
+        self.write("app/runner.py")
+        self.assertEqual(self.check_cli(".")["unowned"], ["app/runner.py"])
+
+    def test_explicit_exemption_does_not_cover_siblings(self):
+        self.write("app/a.feature.cue", FEATURE)
+        self.write(".agents/bosco.policy.cue", POLICY + 'binding: unmanaged_globs:["legacy/**"]')
+        self.write("legacy/client.py")
+        self.assertIn("legacy/client.py", self.check_cli(".", ok=True)["excluded"])
+        self.write("other/client.py")
+        self.assertEqual(self.check_cli(".")["unmanaged"], ["other/client.py"])
+
     def test_empty_and_opt_out(self):
         self.write("legacy/src.py")
         self.assertIn("EMPTY", self.check_cli("legacy")["codes"])

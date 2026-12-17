@@ -10,8 +10,8 @@ Validates every spec using `cue vet -c` against:
   5. Strict mode (--strict): filesystem existence of owns/depends_on/contracts/inherits,
      ownership collision detection, and universal quality budgets (`max_file_lines`,
      `max_nesting_depth`)
-  6. Exhaustive ownership (--check-unowned): rejects unowned source files inside
-     any spec-governed directory
+  6. Exhaustive ownership (--check-unowned): rejects unclaimed, non-exempt source
+     files throughout the requested scope
 """
 
 from __future__ import annotations
@@ -546,9 +546,20 @@ def _scope(root, targets):
                 claims_by_spec.setdefault(spec, set()).add(file)
 
     selected = set()
-    for spec in index:
+    for spec, data in index.items():
         if any(spec.is_relative_to(t) or t.is_relative_to(spec.parent) for t in targets):
             selected.add(spec)
+            continue
+        # A targeted check of an external test needs its declaring spec.
+        for key in ("scenarios", "invariants"):
+            items = data.get(key)
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                ref = item.get("verified_by") if isinstance(item, dict) else None
+                file = verification.test_file(root, ref)
+                if file and any(file.is_relative_to(t) for t in targets):
+                    selected.add(spec)
     for file, claims in owners.items():
         if any(file.is_relative_to(t) for t in targets):
             selected.update(claims)
@@ -580,7 +591,8 @@ def _scope(root, targets):
 def _error_code(message):
     for prefix, code in (
         ("CUE", "CUE"), ("Dependency cycle", "CYCLE"), ("Ownership conflict", "COLLISION"),
-        ("Unowned", "UNOWNED"), ("No governing", "EMPTY"), ("Validation target", "TARGET"),
+        ("Unowned", "UNOWNED"), ("Unmanaged", "UNMANAGED"),
+        ("No governing", "EMPTY"), ("Validation target", "TARGET"),
         ("generated_artifacts", "ARTIFACT"), ("Budget", "BUDGET"), ("Placement", "PLACEMENT"),
         ("owns[", "OWNERSHIP"), ("Verification", "VERIFICATION"), ("Duplicate", "DUPLICATE"),
         ("Requirement ", "REFERENCE"), ("depends_on[", "REFERENCE"), ("inherits[", "REFERENCE"), ("contracts[", "REFERENCE"),
@@ -686,6 +698,13 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
         names = " -> ".join(p.name for p in cycle)
         failures.setdefault(str(cycle[0]), []).append(f"Dependency cycle detected: {names}")
 
+    # External test harnesses can serve several modules. A verification
+    # reference never replaces ownership inside a governed directory.
+    test_files = {
+        file for check in report["verification"]
+        if (file := verification.test_file(root, check["ref"]))
+    }
+
     # Coverage is scoped to the requested files. External specs are vetted above.
     for target in targets:
         files = [target] if target.is_file() else []
@@ -705,6 +724,9 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
                 report["excluded"].append(rel)
             elif any(file.is_relative_to(g) for g in governed):
                 report["unowned"].append(rel)
+            elif file in test_files:
+                relevant = True
+                report["excluded"].append(rel)
             else:
                 report.setdefault("unmanaged", []).append(rel)
         if check_unowned and not relevant and not exempt and detect_spec_type(target) != "policy":
@@ -712,6 +734,10 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
     for key in ("covered", "unowned", "excluded", "unmanaged"):
         report[key] = sorted(set(report.get(key, [])))
     if check_unowned:
+        for rel in report["unmanaged"]:
+            failures.setdefault(str(root / rel), []).append(
+                f"Unmanaged source file: '{rel}' has no governing spec. Claim it or explicitly exempt it."
+            )
         for rel in report["unowned"]:
             failures.setdefault(str(root / rel), []).append(
                 f"Unowned source file in spec-governed directory: '{rel}' is not listed in any spec 'owns:'"
@@ -735,7 +761,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-unowned",
         action="store_true",
-        help="Fail if any source file in a spec-governed directory is not claimed by any spec 'owns:'.",
+        help="Fail on unclaimed source files throughout the requested scope, including areas without specs.",
     )
     parser.add_argument(
         "--require-verified-by",
