@@ -36,12 +36,11 @@ Read [spec-reference.md](../../references/spec-reference.md) if you need the CUE
    - Author or update `<capability>.ui.cue` when visual states, accessibility, i18n, or catalog stories are affected.
    - Validate with `bosco-validate <feature_dir>` (and automatically via the `PreToolUse` hook on Antigravity and Claude Code). `#NoTodo` and `cue vet -c` guarantee zero `TODO`/`TBD` and compliance with inherited `#constraints`.
 
-4. **Optional Adversarial Review (`challenger`)**:
-   - For complex, cross-cutting, or high-risk features, invoke the read-only `challenger` subagent to audit `*.feature.cue` and `*.contract.cue` against `*.policy.cue`.
-   - Resolve any blocking findings directly with the user before proceeding.
+4. **Prepare the delivery record before approval**
+   - Run `bosco-doctor`, validate the brief and commit the reviewed specs in an isolated project checkout. Stop on any conflict or failure.
+   - Follow the [delivery protocol](../../references/spec-reference.md#7-delivery-protocol). Choose a fresh run ID, list affected directories and explicit roles from the work, including missing domain, data, client, UI or operations specs. Set `complex` for risk or cross-cutting changes.
+   - Complete any read-only challenge before requesting approval. Resolve rejection under a new run ID.
 
-5. **Human Checkpoint (Single Go/No-Go Gate)**:
-   - Present a concise summary of:
-     - The created/updated `*.cue` files and key decisions (`DEC-*`) / scenarios (`SC-*`).
-     - The exact worker roster that `/bosco:build` will run (inferred strictly from the affected spec types).
-   - Stop and wait for explicit user approval before starting implementation (`/bosco:build`).
+5. **Human checkpoint**
+   - Present the exact scope digest, base revision, contracts, decisions, scenarios, planned layers, exclusions and role roster. Stop and wait for an explicit Go.
+   - A No-Go ends the run. Material changes, including inherited policies, require a new brief, challenge where applicable and approval.

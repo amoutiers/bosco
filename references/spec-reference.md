@@ -64,15 +64,15 @@ import "list"
 
 ## 4. Agent Roster & Spec-Driven Routing
 
-Only spawn the agents whose spec types are affected (every agent uses `model: inherit` or the harness default):
+Use the approved layers including planned specs (every agent uses `model: inherit` or the harness default):
 
 - **`lead`**: Owns `*.feature.cue`, `*.contract.cue`, `*.policy.cue`, and **all shared contention files** (global wiring, registries, lockfiles, generated contracts). Coordinates waves and merges worker branches.
-- **`challenger`** *(optional, read-only)*: Single pre-build adversarial review of `*.feature.cue` + `*.contract.cue` against `*.policy.cue`.
-- **`domain`** *(isolated worktree/share workspace)*: Triggered by `*.domain.cue`. Reads `*.policy.cue`, `*.feature.cue`, `*.domain.cue`.
-- **`adapters`** *(isolated worktree/share workspace)*: Triggered by `*.data.cue` or implementing `*.contract.cue`. Reads `*.policy.cue`, `*.domain.cue`, `*.contract.cue`, `*.data.cue`.
-- **`client`** *(isolated worktree/share workspace)*: Triggered when a consumer binds to `*.contract.cue` (state, effects, SDK/map/canvas engines). Reads `*.policy.cue`, `*.feature.cue`, `*.contract.cue`, `*.ui.cue`.
-- **`ui`** *(isolated worktree/share workspace)*: Triggered by `*.ui.cue`. Reads `*.policy.cue`, `*.feature.cue`, `*.contract.cue`, `*.ui.cue`.
-- **`ops`** *(isolated worktree/share workspace)*: Triggered by `*.ops.cue`. Reads `*.policy.cue`, `*.data.cue`, `*.contract.cue`, `*.ops.cue`.
+- **`challenger`** *(required for complex plans, read-only)*: Single pre-build adversarial review of `*.feature.cue` + `*.contract.cue` against `*.policy.cue`.
+- **`domain`** *(isolated detached worktree)*: Triggered by `*.domain.cue`. Reads `*.policy.cue`, `*.feature.cue`, `*.domain.cue`.
+- **`adapters`** *(isolated detached worktree)*: Triggered by `*.data.cue` or implementing `*.contract.cue`. Reads `*.policy.cue`, `*.domain.cue`, `*.contract.cue`, `*.data.cue`.
+- **`client`** *(isolated detached worktree)*: Triggered when a consumer binds to `*.contract.cue` (state, effects, SDK/map/canvas engines). Reads `*.policy.cue`, `*.feature.cue`, `*.contract.cue`, `*.ui.cue`.
+- **`ui`** *(isolated detached worktree)*: Triggered by `*.ui.cue`. Reads `*.policy.cue`, `*.feature.cue`, `*.contract.cue`, `*.ui.cue`.
+- **`ops`** *(isolated detached worktree)*: Triggered by `*.ops.cue`. Reads `*.policy.cue`, `*.data.cue`, `*.contract.cue`, `*.ops.cue`.
 - **`verifier`** *(read-only, current workspace)*: Always runs last. Runs `bosco-validate --strict --check-unowned`, audits all touched specs against the final diff, and executes project verification gates.
 
 ## 5. Targeted coverage
@@ -126,3 +126,47 @@ producer and never executes commands in a spec or evidence file.
   Git projects require a clean tree and the full HEAD hash. Supply
   `--revision snapshot-42` for immutable exports without Git. Stale evidence
   retains its original outcome in JSON. Re-run after any revision change.
+
+## 7. Delivery protocol
+
+On macOS or Linux, start in a clean, isolated Git project with its binding.
+Run `bosco-doctor` and stop on conflicts. Use a fresh run ID per approval.
+Antigravity passes the object below to `scripts/run_feature.py` via
+`run_workflow`. Claude Code and Codex feed one JSON object per invocation to
+`python3 /absolute/plugin/scripts/delivery.py` on stdin from the project root.
+The latter emits a single JSON response. Only verified PASS returns exit 0.
+Inspect the response even on exit 1.
+
+```json
+{"run_id":"export-01","goal":"Export a report","feature_dir":"report",
+ "extra_dirs":["view"],"roles":["domain","adapters","client","ui"],"complex":true}
+```
+
+* List exactly the affected roles, even when their specs are pending. Set
+  `verify_only:true` with an empty roster for a read-only audit. Contracts,
+  multiple layers or directories automatically require challenge for builds.
+* For PENDING invoke a fresh agent of the given role with the exact prompt.
+  Workers must use only the assigned absolute worktree. No shared writable
+  sessions. The Antigravity bridge handles dispatch and reply. Native callers
+  submit `{"run_id":"export-01","token":"…","reply":{…}}`. The challenge
+  returns `verdict` and `blocking_findings`. Workers and lead return `status`
+  (done or blocked), `commit`, `changed_files`, `checks_run` and `handoff_notes`.
+  Lead applies authorized commits without overwriting existing changes.
+  Verifier returns `revision`, `verdict`, `blocking_findings` and `checks_run`.
+  Record exact successful commands. Require the strict command shown above
+  and all verifier and static checks. Corrections follow the same gates.
+* NOT_RUN with a plan requests human review. Only after explicit Go submit
+  `{"run_id":"export-01","approval":"<scope digest>"}`. The digest binds the
+  revision, contracts and plan. Never continue a rejected plan.
+* Resume with only the run ID. If BLOCKED with a pending job, inspect its
+  worktree and receipts. Submit the original observed result using its token.
+  Never repeat a side effect whose outcome is unknown. A terminal result is
+  replayed without dispatch. Review changed approvals under a new run ID.
+  Preserve local receipts and worktree locations under the Git directory's
+  `bosco/` until acceptance. Remove detached worktrees with Git only after
+  confirming their changes are integrated and retention is authorized.
+
+The coordinator trusts agent receipts and harness isolation. It checks Git
+revisions, file lists, integration, generated file existence and structural
+validation. It cannot sandbox a shell tool or independently attest external
+test results. Full qualification separately requires the evidence protocol.

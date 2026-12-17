@@ -125,14 +125,14 @@ Expected output: `OK: 1 CUE spec(s) validated.` (exit code `0`).
 ### 3. Brief and build a feature
 
 1. Run **`/bosco:brief`** with a raw product idea or change request. Bosco asks only high-leverage clarifying questions, writes zero-ambiguity `*.feature.cue` / `*.contract.cue` (and `*.ui.cue` if needed), optionally runs `challenger`, and stops at a single **Go/No-Go checkpoint**.
-2. After your approval, run **`/bosco:build`**. Bosco dispatches only the roles matching the affected spec types (multi-wave for full features, direct targeted workers for small changes or remediations) and finishes with an independent read-only **`verifier`** audit.
+2. After your approval, run **`/bosco:build`**. Bosco dispatches the approved roles, including planned layers, through the [delivery protocol](references/spec-reference.md#7-delivery-protocol) and finishes with an independent read-only **`verifier`** audit.
 
 ## Skills
 
 | Skill | Purpose | Source |
 | :--- | :--- | :--- |
 | **`/bosco:brief`** | Clarify a raw functional need into validated colocated CUE specs (`problem`, `user_value`, `decisions`, `scenarios`, `must`/`must_not`, `out_of_scope`) and stop for one Go/No-Go checkpoint. | [skills/brief/SKILL.md](skills/brief/SKILL.md) |
-| **`/bosco:build`** | Implement approved CUE specs in parallel waves (or run targeted structural remediation) through `verifier` PASS (max 2 fix rounds). | [skills/build/SKILL.md](skills/build/SKILL.md) |
+| **`/bosco:build`** | Implement approved CUE specs in isolated worktrees (or run targeted structural remediation) through `verifier` PASS (max 2 fix rounds). | [skills/build/SKILL.md](skills/build/SKILL.md) |
 | **`/bosco:audit`** | Bootstrap `.agents/bosco.policy.cue`, migrate an existing module to colocated `*.cue` specs, or run strict compliance and anti-spaghetti audits. | [skills/audit/SKILL.md](skills/audit/SKILL.md) |
 
 ## Colocated CUE Spec Types
@@ -187,7 +187,7 @@ For **Codex** (which has no `PreToolUse` write hook) and CI pipelines, run `bosc
 | Skills (`/bosco:*`) | [skills/](skills/) | [skills/](skills/) | [skills/](skills/) |
 | Agents (8 roles) | Generated in `~/.gemini/config/plugins/bosco/agents/<role>/agent.md` | Generated in [agents/](agents/) (`<role>.md`) | Generated in [codex/agents/](codex/agents/) (`<role>.toml`), linked to `~/.codex/agents/` |
 | `PreToolUse` hook | [hooks.json](hooks.json) | [hooks/hooks.json](hooks/hooks.json) | Use `bosco-validate` in pre-commit / CI |
-| Multi-wave execution | [scripts/run_feature.py](scripts/run_feature.py) (`run_workflow`) or subagents | Parallel `Agent` calls with `isolation: "worktree"` | Parallel subagents with git worktrees |
+| Multi-wave execution | [scripts/run_feature.py](scripts/run_feature.py) (`run_workflow`) or subagents | Native agents via delivery.py | Native agents via delivery.py |
 
 ## Maintaining Bosco
 

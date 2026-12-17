@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""One durable delivery transition per call, shared by native agents and run_workflow."""
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+
+from validate_specs import export_cue_json, validate_report
+
+ROLES = ("domain", "adapters", "client", "ui", "ops")
+FINAL = ("PASS", "FAIL", "BLOCKED", "NOT_RUN")
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+
+def head(root):
+    if git(root, "status", "--porcelain", "--untracked-files=all"):
+        raise ValueError(f"Uncommitted edits in {root}. Reconcile before resuming.")
+    return git(root, "rev-parse", "HEAD")
+
+
+def inside(root, name):
+    return (root / name).resolve().relative_to(root).as_posix()
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def save(path, state):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+        json.dump(state, out, indent=2)
+    Path(out.name).replace(path)
+
+
+def prepare(root, args, revision):
+    dirs = [inside(root, d) for d in [args["feature_dir"], *args.get("extra_dirs", [])]]
+    roles = args.get("roles")
+    if not args.get("goal") or not isinstance(roles, list) or set(roles) - set(ROLES):
+        raise ValueError("Provide a goal and explicit affected roles, including planned layers")
+    if args.get("binding", ".agents/bosco.policy.cue") != ".agents/bosco.policy.cue":
+        raise ValueError("Use the canonical project binding")
+    if not roles and not args.get("verify_only"):
+        raise ValueError("No implementation roles")
+    binding_path = root / ".agents/bosco.policy.cue"
+    policy, error = export_cue_json(binding_path.read_text())
+    if error:
+        raise ValueError(error)
+    report = validate_report([root / d for d in dirs], root, stage="brief")
+    if report["failures"] or not any(not p.endswith(".policy.cue") for p in report["specs"]):
+        raise ValueError(f"Invalid or missing brief: {report['failures']}")
+    binding = policy.get("binding", {})
+    contracts = [p for p in report["specs"] if p.endswith(".contract.cue")]
+    plan = dict(goal=args["goal"], dirs=dirs, roles=[r for r in ROLES if r in roles],
+                verify_only=bool(args.get("verify_only")), base=revision, specs=report["specs"],
+                complex=bool(args.get("complex") or contracts or len(dirs) > 1 or len(set(roles)) > 1),
+                shared=binding.get("contention_files", []),
+                checks=binding.get("roles", {}).get("verifier", {}).get("checks", [])
+                + binding.get("static_analysis_checks", []),
+                generation=binding.get("contract_freeze", {}).get("commands", []),
+                contracts={p: git(root, "rev-parse", f"HEAD:{p}") for p in contracts})
+    return dict(plan=plan, scope=digest(plan), head=revision, history=[], round=0)
+
+
+def steps(plan):
+    if plan["verify_only"]:
+        return ["verifier"]
+    upstream = [r for r in plan["roles"] if r in ("domain", "adapters")]
+    consumers = [r for r in plan["roles"] if r not in upstream]
+    freeze = bool(plan["contracts"] or plan["generation"] or upstream and consumers)
+    return upstream + (["freeze"] if freeze else []) + consumers + ["integration", "verifier"]
+
+
+def request(root, directory, state, step):
+    plan = state["plan"]
+    revision = state["head"]
+    token = secrets.token_hex(12)
+    work = root
+    role = step
+    if step in ROLES:
+        work = directory / token
+        git(root, "worktree", "add", "--quiet", "--detach", str(work), revision)
+        instructions = ("Edit only this detached worktree. Commit your changes there. Leave shared files, "
+                        "policies, contracts and approved intent to lead. Return commit, changed_files and checks_run.")
+    elif step in ("integration", "freeze"):
+        role = "lead"
+        instructions = ("Integrate only listed worker commits not yet integrated. Respect concurrent changes. "
+                        "Only lead edits shared files. Commit and return commit, changed_files and checks_run. ")
+        if step == "freeze":
+            instructions += "Run all generation commands, check artifacts and freeze before consumers."
+    elif step == "challenger":
+        instructions = "Read-only pre-approval challenge. Report APPROVE or REVISE with blocking_findings."
+    else:
+        instructions = ("Independent read-only verification. Inspect implementation against specs and diff from base. "
+                        "Run bosco-validate --strict --check-unowned and every project gate. Return verdict, "
+                        "checks_run (exact successful commands), blocking_findings and revision.")
+    context = dict(plan=plan, revision=revision, worktree=str(work), history=state["history"])
+    return dict(token=token, step=step, role=role, worktree=str(work), revision=revision,
+                prompt=instructions + "\n" + json.dumps(context))
+
+
+def check_reply(root, state, job, reply):
+    step = job["step"]
+    plan = state["plan"]
+    verdict = reply.get("verdict", reply.get("status"))
+    if verdict in ("BLOCKED", "NOT_RUN", "blocked"):
+        return verdict.upper()
+    if step not in ("freeze", "integration") and head(root) != job["revision"]:
+        raise ValueError("Concurrent change or read-only violation. Reopen approval.")
+    if step == "challenger":
+        return "APPROVE" if verdict == "APPROVE" and reply.get("blocking_findings") == [] else "FAIL"
+    checks = reply.get("checks_run", [])
+    if not isinstance(checks, list) or not all(isinstance(c, str) and c.strip() for c in checks):
+        raise ValueError("Invalid check receipt")
+    if step == "verifier":
+        if verdict == "FAIL" and reply.get("blocking_findings"):
+            return "FAIL"
+        required = ["bosco-validate --strict --check-unowned", *plan["checks"]]
+        if (verdict != "PASS" or reply.get("blocking_findings") != [] or reply.get("revision") != state["head"]
+                or not set(required).issubset(checks)):
+            return "BLOCKED"
+        report = validate_report([root / d for d in plan["dirs"]], root, strict=True, check_unowned=True)
+        if report["failures"]:
+            raise ValueError(f"Structural checks failed: {report['failures']}")
+        return "PASS"
+    if verdict != "done" or not checks:
+        return "BLOCKED"
+    work = Path(job["worktree"])
+    commit = head(work)
+    if commit != reply.get("commit"):
+        raise ValueError("Handoff revision mismatch")
+    git(work, "merge-base", "--is-ancestor", job["revision"], commit)
+    changed = git(work, "diff", "--no-renames", "--name-only", job["revision"], commit).splitlines()
+    if step in ROLES and not changed:
+        raise ValueError("No implementation changes")
+    if sorted(changed) != sorted(reply["changed_files"]):
+        raise ValueError("Handoff file mismatch")
+    for path in changed:
+        if path.endswith((".policy.cue", ".feature.cue", ".contract.cue")) or path in plan["specs"]:
+            raise ValueError("Approved specifications changed. Reopen approval.")
+        shared = any(Path(path).match(pattern) for pattern in plan["shared"])
+        if shared and step in ROLES:
+            raise ValueError(f"Lead-only file: {path}")
+        if not shared and not any(Path(path).is_relative_to(d) for d in plan["dirs"]):
+            raise ValueError(f"Outside approved scope: {path}")
+    if step in ("integration", "freeze"):
+        for receipt in reversed(state["history"]):
+            if receipt["step"] not in ROLES:
+                break
+            for path in receipt["reply"]["changed_files"]:
+                if git(root, "diff", "--name-only", receipt["reply"]["commit"], commit, "--", path):
+                    raise ValueError(f"Unintegrated worker change: {path}")
+        if step == "freeze":
+            if not set(plan["generation"]).issubset(checks):
+                raise ValueError("Missing generation receipt")
+            for path in plan["contracts"]:
+                contract, error = export_cue_json((root / path).read_text())
+                if error or any(not (root / path).parent.joinpath(f).is_file()
+                                for f in contract.get("generated_artifacts", [])):
+                    raise ValueError("Contract generation failed")
+        state["head"] = commit
+    return "done"
+
+
+def transition(root, args):
+    root = root.resolve()
+    run = args["run_id"]
+    if not re.fullmatch("[a-zA-Z0-9_-]+", run):
+        raise ValueError("Invalid run ID")
+    directory = Path(git(root, "rev-parse", "--absolute-git-dir")) / "bosco"
+    directory.mkdir(exist_ok=True)
+    with (directory / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path = directory / (run + ".json")
+        if not path.exists():
+            state = prepare(root, args, head(root))
+            state["input"] = {k: args[k] for k in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only") if k in args}
+            save(path, state)
+        state = json.loads(path.read_text())
+        if "result" in state:
+            return state["result"]
+        plan = state["plan"]
+        for key in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only"):
+            if key in args and args[key] != state["input"].get(key):
+                raise ValueError("Changed scope. Prepare a new run for approval.")
+        job = state.get("pending")
+        if job:
+            if job["token"] != args.get("token") or "reply" not in args:
+                return dict(status="BLOCKED", reason="Reconcile pending job before resuming", pending=job)
+            reply = args["reply"]
+            status = check_reply(root, state, job, reply)
+            state["history"].append(dict(step=job["step"], round=state["round"], reply=reply,
+                                         worktree=job["worktree"], status=status))
+            del state["pending"]
+            if status == "FAIL" and job["step"] == "verifier" and state["round"] < 2 and not plan["verify_only"]:
+                state["round"] += 1
+            elif status in FINAL:
+                state["result"] = dict(status=status, revision=state["head"], rounds=state["round"])
+            save(path, state)
+            if "result" in state:
+                return state["result"]
+        elif "reply" in args:
+            raise ValueError("Unexpected or replayed reply")
+        if head(root) != state["head"]:
+            raise ValueError("Revision changed. Reopen approval.")
+        if plan["complex"] and not state["history"] and not plan["verify_only"]:
+            step = "challenger"
+        elif not state.get("approved") and args.get("approval") != state["scope"]:
+            return dict(status="NOT_RUN", scope=state["scope"], plan=plan)
+        else:
+            state["approved"] = True
+            completed = {h["step"] for h in state["history"] if h["round"] == state["round"]}
+            step = next(s for s in steps(plan) if s not in completed)
+        state["pending"] = request(root, directory, state, step)
+        save(path, state)
+        return dict(status="PENDING", job=state["pending"])
+
+
+def advance(root, args):
+    try:
+        return transition(root, args)
+    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
+        return dict(status="BLOCKED", reason=str(error))
+
+
+if __name__ == "__main__":
+    result = advance(Path.cwd(), json.load(sys.stdin))
+    print(json.dumps(result))
+    sys.exit(0 if result["status"] == "PASS" else 1)
