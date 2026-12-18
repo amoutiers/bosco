@@ -203,3 +203,28 @@ binding: {contention_files:["mod/shared.md"],contract_freeze:commands:["generate
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as exited:
             asyncio.run(eval(code, scope))
         self.assertEqual(exited.exception.code, 1)
+
+    def test_native_agent_receipt_vocabulary(self):
+        script = Path(__file__).with_name("run_feature.py")
+        code = compile(script.read_text(), str(script), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+        calls = []
+
+        async def agent(**kwargs):
+            calls.append(kwargs["type_name"])
+            fields = kwargs["schema"]["properties"]
+            if len(calls) == 1:
+                self.assertEqual(fields["verdict"]["enum"], ["APPROVE", "REVISE", "BLOCKED"])
+                return dict(verdict="APPROVE", blocking_findings=[])
+            self.assertEqual(fields["status"]["enum"], ["done", "blocked"])
+            self.assertIn("done", kwargs["prompt"])
+            return dict(status="blocked")
+
+        scope = dict(__file__=str(script), WORKSPACES=[str(self.root)], args=self.args,
+                     agent=agent, phase=lambda _: None)
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            asyncio.run(eval(code, scope))
+        state = json.loads((self.root / ".git/bosco/one.json").read_text())
+        scope["args"] = dict(run_id="one", approval=state["scope"])
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            asyncio.run(eval(code, scope))
+        self.assertEqual(calls, ["challenger", "domain"])
