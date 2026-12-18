@@ -61,18 +61,26 @@ def diagnose():
             print(path, "->", path.resolve())
             if path.resolve() != ROOT / "scripts" / script:
                 issues.append(f"conflicting path {path}")
+    codex_installed = False
     for parent in (codex, claude):
         for cache in sorted((parent / "plugins/cache/bosco/bosco").glob("*")):
             if cache.is_dir():
+                if parent == codex:
+                    codex_installed = True
                 print("cache", cache)
                 if fingerprint(cache) != fingerprint(ROOT):
                     issues.append(f"stale or mixed cache {cache}")
     agents = codex / "agents"
     expected = list((ROOT / "codex/agents").glob("*.toml"))
-    if any((agents / p.name).is_symlink() or (agents / p.name).exists() for p in expected):
+    if codex_installed or any((agents / p.name).is_symlink() or (agents / p.name).exists() for p in expected):
+        if agents.is_symlink():
+            issues.append(f"symlinked Codex agents directory {agents}")
         for p in expected:
-            if (agents / p.name).resolve() != p:
-                issues.append(f"conflicting or missing agent {agents / p.name}")
+            dst = agents / p.name
+            if dst.is_symlink():
+                issues.append(f"unsupported Codex agent symlink {dst} (rerun install.py --codex)")
+            elif not dst.is_file() or dst.read_bytes() != p.read_bytes():
+                issues.append(f"conflicting or missing agent {dst}")
     agy = home / ".gemini/config/plugins/bosco"
     if agy.exists():
         import install

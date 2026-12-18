@@ -20,6 +20,11 @@ class Distribution(unittest.TestCase):
             shutil.copytree(ROOT, dest, ignore=shutil.ignore_patterns(".git", "__pycache__", ".worktrees"))
         self.home = self.base / "home"
         self.bin = self.home / ".local/bin"
+        # Exercise role installation without contacting a marketplace.
+        self.bin.mkdir(parents=True)
+        codex = self.bin / "codex"
+        codex.write_text("#!/bin/sh\nexit 0\n")
+        codex.chmod(0o755)
 
     def run_cli(self, *args, success=True):
         env = dict(HOME=str(self.home), PATH=f"{self.bin}:{Path(sys.executable).parent}:{Path(shutil.which('cue')).parent}:/usr/bin:/bin", PYTHONDONTWRITEBYTECODE="1")
@@ -29,6 +34,60 @@ class Distribution(unittest.TestCase):
 
     def install(self, root, *args, **kwargs):
         self.run_cli(sys.executable, root / "scripts/install.py", "--cli", "--antigravity", *args, **kwargs)
+
+    def test_codex_role_migration_upgrade_and_rollback(self):
+        agents = self.home / ".codex/agents"
+        agents.mkdir(parents=True)
+        lead = agents / "lead.toml"
+        lead.symlink_to(self.a / "codex/agents/lead.toml")
+        (agents / "private.toml").write_text("private")
+        self.install(self.a)
+        self.assertIn("lead.toml", self.run_cli("bosco-doctor", success=False))
+        self.install(self.a, "--codex")
+        for src in (self.a / "codex/agents").glob("*.toml"):
+            self.assertFalse((agents / src.name).is_symlink())
+            self.assertEqual((agents / src.name).read_bytes(), src.read_bytes())
+        before = lead.stat().st_ino
+        self.install(self.a, "--codex")
+        self.assertEqual(lead.stat().st_ino, before)
+        self.run_cli("bosco-doctor")
+        with (self.b / "roles/lead.md").open("a") as source:
+            source.write("\nUpdated lead instructions\n")
+        verifier = agents / "verifier.toml"
+        verifier.unlink()
+        verifier.symlink_to(self.a / "codex/agents/verifier.toml")
+        self.run_cli(sys.executable, self.b / "scripts/install.py", "--codex", success=False)
+        self.install(self.b, "--codex", "--replace-from", self.a)
+        self.assertFalse(verifier.is_symlink())
+        self.assertIn("Updated lead", lead.read_text())
+        self.run_cli("bosco-doctor")
+        self.install(self.a, "--codex", "--replace-from", self.b)
+        self.assertEqual(lead.read_bytes(), (self.a / "codex/agents/lead.toml").read_bytes())
+        self.run_cli("bosco-doctor")
+        self.assertEqual((agents / "private.toml").read_text(), "private")
+
+    def test_codex_preserves_custom_roles_before_migrating_any_links(self):
+        self.install(self.a, "--codex")
+        agents = self.home / ".codex/agents"
+        lead = agents / "lead.toml"
+        lead.unlink()
+        lead.symlink_to(self.a / "codex/agents/lead.toml")
+        verifier = agents / "verifier.toml"
+        with verifier.open("a") as f:
+            f.write("# local edit\n")
+        self.assertIn("verifier.toml", self.run_cli("bosco-doctor", success=False))
+        self.install(self.a, "--codex", "--replace-from", self.b, success=False)
+        self.assertTrue(lead.is_symlink())
+        self.assertTrue(verifier.read_text().endswith("# local edit\n"))
+
+    def test_codex_refuses_symlinked_agents_directory(self):
+        agents = self.home / ".codex/agents"
+        agents.parent.mkdir(parents=True)
+        other = self.base / "other"
+        other.mkdir()
+        agents.symlink_to(other, target_is_directory=True)
+        self.install(self.a, "--codex", success=False)
+        self.assertEqual(list(other.iterdir()), [])
 
     def test_repeat_independent_and_rollback(self):
         self.install(self.a)
@@ -60,6 +119,9 @@ class Distribution(unittest.TestCase):
         self.install(self.a)
         cache = self.home / ".codex/plugins/cache/bosco/bosco/0.1.0"
         shutil.copytree(self.b, cache)
+        self.assertIn("lead.toml", self.run_cli("bosco-doctor", success=False))
+        self.install(self.a, "--codex")
+        self.run_cli("bosco-doctor")
         (cache / "scripts/validate_specs.py").write_text("# stale")
         self.assertIn("cache", self.run_cli("bosco-doctor", success=False))
         cue = self.bin / "cue"
