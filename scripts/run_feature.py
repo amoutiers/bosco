@@ -21,9 +21,17 @@ while True:
     job = response["job"]
     phase(job["step"])
     if job["role"] in ("challenger", "verifier"):
-        fields = dict(verdict=text, blocking_findings=strings, checks_run=strings, revision=text)
+        choices = (["APPROVE", "REVISE", "BLOCKED"] if job["role"] == "challenger"
+                   else ["PASS", "FAIL", "BLOCKED", "NOT_RUN"])
+        fields = dict(verdict=dict(type="string", enum=choices), blocking_findings=strings,
+                      checks_run=strings, revision=text)
     else:
-        fields = dict(status=text, commit=text, changed_files=strings, checks_run=strings, handoff_notes=text)
-    reply = await agent(prompt=job["prompt"], role=job["step"], type_name=job["role"], workspace="inherit",
+        choices = ["done", "blocked"]
+        fields = dict(status=dict(type="string", enum=choices), commit=text, changed_files=strings,
+                      checks_run=strings, handoff_notes=text)
+    prompt = (job["prompt"] + "\nPerform only this assigned step. Use only the specified worktree. "
+              "Report the full revision or commit and exact successful commands. "
+              "Allowed outcomes: " + ", ".join(choices))
+    reply = await agent(prompt=prompt, role=job["step"], type_name=job["role"], workspace="inherit",
                         schema={"type": "object", "properties": fields, "required": list(fields)})
     payload = dict(run_id=args["run_id"], token=job["token"], reply=reply)
