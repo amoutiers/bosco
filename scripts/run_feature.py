@@ -32,6 +32,11 @@ while True:
     prompt = (job["prompt"] + "\nPerform only this assigned step. Use only the specified worktree. "
               "Report the full revision or commit and exact successful commands. "
               "Allowed outcomes: " + ", ".join(choices))
+    if job["role"] == "verifier":
+        prompt += ("\nRun this standalone command with no trailing dot or path in the worktree root."
+                   "\nbosco-validate --strict --check-unowned\n"
+                   "Run each project check separately. List only exact successful commands, "
+                   "one per checks_run entry.")
     reply = await agent(prompt=prompt, role=job["step"], type_name=job["role"], workspace="inherit",
                         schema={"type": "object", "properties": fields, "required": list(fields)})
     payload = dict(run_id=args["run_id"], token=job["token"], reply=reply)

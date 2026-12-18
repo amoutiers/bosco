@@ -204,6 +204,26 @@ binding: {contention_files:["mod/shared.md"],contract_freeze:commands:["generate
             asyncio.run(eval(code, scope))
         self.assertEqual(exited.exception.code, 1)
 
+    def test_native_verifier_requires_literal_commands(self):
+        script = Path(__file__).with_name("run_feature.py")
+        code = compile(script.read_text(), str(script), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+        waiting = self.advance(**dict(self.args, verify_only=True, roles=[]))
+        args = dict(run_id="one", approval=waiting["scope"])
+        required = "bosco-validate --strict --check-unowned"
+
+        async def agent(**kwargs):
+            self.assertEqual(kwargs["type_name"], "verifier")
+            self.assertIn("standalone command with no trailing dot or path", kwargs["prompt"])
+            self.assertIn("\n" + required + "\n", kwargs["prompt"])
+            return dict(verdict="PASS", revision=self.git("rev-parse", "HEAD"),
+                        blocking_findings=[], checks_run=[required + " ."])
+
+        scope = dict(__file__=str(script), WORKSPACES=[str(self.root)], args=args,
+                     agent=agent, phase=lambda _: None)
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            asyncio.run(eval(code, scope))
+        self.assertEqual(self.advance()["status"], "BLOCKED")
+
     def test_native_agent_receipt_vocabulary(self):
         script = Path(__file__).with_name("run_feature.py")
         code = compile(script.read_text(), str(script), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
