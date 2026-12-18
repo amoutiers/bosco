@@ -62,6 +62,12 @@ python3 -m unittest discover -s scripts
 
 The test suite exits `0` and prints `OK`. On Claude Code, `claude plugin details bosco@bosco` lists 3 skills, 8 agents, and 1 `PreToolUse` hook.
 
+In **Codex CLI**, use `$bosco:audit`, `$bosco:brief` and `$bosco:build` for the
+three commands below. Quote the prompt with single quotes in a shell, for
+example `codex exec '$bosco:audit Check this repository'`. In the local
+0.177.3 test, slash commands in a plain `codex exec` prompt did not load
+the skill instructions.
+
 ### 2. Bootstrap a repository
 
 Inside a target project, invoke **`/bosco:audit`** to generate `.agents/bosco.policy.cue` from the project's architecture rules and quality gates.
@@ -184,7 +190,7 @@ For **Codex** (which has no `PreToolUse` write hook) and CI pipelines, run `bosc
 | Capability | Antigravity | Claude Code | Codex |
 | :--- | :--- | :--- | :--- |
 | Manifests | [plugin.json](plugin.json), [.antigravity-plugin/plugin.json](.antigravity-plugin/plugin.json) | [.claude-plugin/plugin.json](.claude-plugin/plugin.json), [.claude-plugin/marketplace.json](.claude-plugin/marketplace.json) | [.codex-plugin/plugin.json](.codex-plugin/plugin.json), [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json) |
-| Skills (`/bosco:*`) | [skills/](skills/) | [skills/](skills/) | [skills/](skills/) |
+| Skills | [`/bosco:*`](skills/) | [`/bosco:*`](skills/) | [`$bosco:*`](skills/) |
 | Agents (8 roles) | Generated in `~/.gemini/config/plugins/bosco/agents/<role>/agent.md` | Generated in [agents/](agents/) (`<role>.md`) | Generated in [codex/agents/](codex/agents/) (`<role>.toml`), linked to `~/.codex/agents/` |
 | `PreToolUse` hook | [hooks.json](hooks.json) | [hooks/hooks.json](hooks/hooks.json) | Use `bosco-validate` in pre-commit / CI |
 | Multi-wave execution | [scripts/run_feature.py](scripts/run_feature.py) (`run_workflow`) or [sandboxed CLI roles](scripts/agy_delivery.py) | Native agents via delivery.py | Native agents via delivery.py |
