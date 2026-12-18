@@ -38,7 +38,12 @@ Expected effects:
 - Links `~/.local/bin/bosco-validate` to [scripts/validate_specs.py](scripts/validate_specs.py).
 - Syncs the Antigravity plugin into `~/.gemini/config/plugins/bosco/`.
 - Validates and installs `bosco@bosco` in Claude Code (when `claude` is on `PATH`).
-- Installs `bosco@bosco` in Codex and links `~/.codex/agents/*.toml` (when `codex` is on `PATH`).
+- Copies the eight Codex role files into `$CODEX_HOME/agents` (default `~/.codex/agents`) and registers `bosco@bosco` when `codex` is on `PATH`.
+
+Codex CLI 0.177.3 lists symlinked roles but refuses to launch them.
+Run `python3 scripts/install.py --codex` to migrate legacy links pointing
+into this checkout. No role entries in `config.toml` are needed. Start a
+fresh Codex session after installation.
 
 If a destination contains a conflicting file, directory, or symlink, the installer stops and reports the path. Review the existing item before moving it aside and retrying.
 
@@ -191,7 +196,7 @@ For **Codex** (which has no `PreToolUse` write hook) and CI pipelines, run `bosc
 | :--- | :--- | :--- | :--- |
 | Manifests | [plugin.json](plugin.json), [.antigravity-plugin/plugin.json](.antigravity-plugin/plugin.json) | [.claude-plugin/plugin.json](.claude-plugin/plugin.json), [.claude-plugin/marketplace.json](.claude-plugin/marketplace.json) | [.codex-plugin/plugin.json](.codex-plugin/plugin.json), [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json) |
 | Skills | [`/bosco:*`](skills/) | [`/bosco:*`](skills/) | [`$bosco:*`](skills/) |
-| Agents (8 roles) | Generated in `~/.gemini/config/plugins/bosco/agents/<role>/agent.md` | Generated in [agents/](agents/) (`<role>.md`) | Generated in [codex/agents/](codex/agents/) (`<role>.toml`), linked to `~/.codex/agents/` |
+| Agents (8 roles) | Generated in `~/.gemini/config/plugins/bosco/agents/<role>/agent.md` | Generated in [agents/](agents/) (`<role>.md`) | Generated in [codex/agents/](codex/agents/) (`<role>.toml`), copied to `$CODEX_HOME/agents/` |
 | `PreToolUse` hook | [hooks.json](hooks.json) | [hooks/hooks.json](hooks/hooks.json) | Use `bosco-validate` in pre-commit / CI |
 | Multi-wave execution | [scripts/run_feature.py](scripts/run_feature.py) (`run_workflow`) or [sandboxed CLI roles](scripts/agy_delivery.py) | Native agents via delivery.py | Native agents via delivery.py |
 
@@ -241,7 +246,7 @@ Use one immutable checkout per release. Run `python3 scripts/install.py --check`
 to compare manifests, schema version and generated roles. The CLI reports Git
 HEAD when available and a SHA-256 of runtime files even in plugin caches.
 Run `bosco-doctor` before delivery. Resolve every conflicting executable,
-agent link or divergent plugin cache it lists, including retained older versions.
+agent file or divergent plugin cache it lists, including retained older versions.
 Use the installer output directory for Antigravity validation. The repository
 itself contains Claude-format agents.
 
@@ -251,8 +256,12 @@ Reverse the checkout paths to roll back. The previous checkout must still
 exist. Only matching links can switch. Registration and cache changes in
 Claude and Codex are separate harness operations. Use a fresh profile or
 uninstall the old plugin and re-register the intended marketplace before
-reinstalling (use `--replace-from` also for Codex agent links). Check the
-doctor again after any partial failure.
+reinstalling. For Codex use
+`python3 scripts/install.py --codex --replace-from /path/to/old`.
+This replaces legacy links to the old checkout and files matching its
+generated roles byte for byte. If you edited the roles in place, keep a
+copy of the previous checkout for comparison or review and move the stale
+installed files aside. Check the doctor again after any partial failure.
 
 For the legacy 0.1.0 installer, retain a separate working profile and the
 pre-migration project revision. Restore both together. The old schema rejects
@@ -266,7 +275,7 @@ Because `scripts/install.py` writes symlinks and registers user-scoped plugins, 
 - **CLI**: `rm -f ~/.local/bin/bosco-validate ~/.local/bin/bosco-doctor`
 - **Antigravity**: `rm -rf ~/.gemini/config/plugins/bosco`
 - **Claude Code**: `claude plugin uninstall bosco@bosco`
-- **Codex**: `codex plugin remove bosco@bosco` and remove the 8 symlinks in `~/.codex/agents/{lead,challenger,domain,adapters,client,ui,ops,verifier}.toml`
+- **Codex**: `codex plugin remove bosco@bosco` and remove only the eight unchanged Bosco files from `$CODEX_HOME/agents` after comparing them with [codex/agents/](codex/agents/). Preserve any customized roles.
 
 ## License
 

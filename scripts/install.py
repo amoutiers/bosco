@@ -263,10 +263,49 @@ def install_claude() -> None:
 
 def install_codex(roles: list[tuple[str, str, str, str]], previous=None) -> None:
     codex_agents_dst = Path(os.getenv("CODEX_HOME", Path.home() / ".codex")) / "agents"
+    if codex_agents_dst.is_symlink():
+        raise FileExistsError(f"Refusing to install into symlink {codex_agents_dst}")
     codex_agents_dst.mkdir(parents=True, exist_ok=True)
+    # Codex discovers symlinks but refuses to open them when spawning a role.
+    # Check every destination before migrating any existing installation.
+    updates = []
     for name, _, _, _ in roles:
-        _install_symlink(codex_agents_dst / f"{name}.toml", CODEX_AGENTS_DIR / f"{name}.toml", previous)
-    print(f"[codex] Linked {len(roles)} agents into {codex_agents_dst}")
+        src = CODEX_AGENTS_DIR / f"{name}.toml"
+        dst = codex_agents_dst / src.name
+        old = previous / src.relative_to(REPO_ROOT) if previous else None
+        content = src.read_bytes()
+        try:
+            original = dst.lstat()
+        except FileNotFoundError:
+            updates.append((dst, content, None))
+            continue
+        if dst.is_symlink():
+            if (dst.parent / dst.readlink()) not in (src, old):
+                raise FileExistsError(f"Refusing to replace unrelated link {dst}")
+        elif dst.is_file():
+            current = dst.read_bytes()
+            if current == content:
+                continue
+            if not old or old.is_symlink() or not old.is_file() or current != old.read_bytes():
+                raise FileExistsError(f"Refusing to overwrite modified or unknown agent {dst}")
+        else:
+            raise FileExistsError(f"Refusing to overwrite {dst}")
+        updates.append((dst, content, original))
+
+    for dst, content, original in updates:
+        if original is not None:
+            with tempfile.TemporaryDirectory(dir=codex_agents_dst) as tmp:
+                agent = Path(tmp) / "new"
+                agent.write_bytes(content)
+                # Reading a role can itself update its access time.
+                latest = dst.lstat()
+                if not os.path.samestat(latest, original) or latest.st_mtime_ns != original.st_mtime_ns:
+                    raise FileExistsError(f"Agent changed during installation: {dst}")
+                agent.replace(dst)
+        else:
+            with dst.open("xb") as file:
+                file.write(content)
+    print(f"[codex] Installed {len(roles)} agent files in {codex_agents_dst}")
 
     if shutil.which("codex") is None:
         print("[codex] 'codex' CLI not found on PATH; skipped plugin marketplace registration.")
@@ -283,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--claude", action="store_true", help="Validate and install Claude Code plugin.")
     parser.add_argument("--codex", action="store_true", help="Install Codex plugin and agents.")
     parser.add_argument("--check", action="store_true", help="Check manifests and generated files without writing.")
-    parser.add_argument("--replace-from", type=Path, help="Replace only links into this prior Bosco checkout.")
+    parser.add_argument("--replace-from", type=Path, help="Replace matching links and unchanged Codex roles from this prior Bosco checkout.")
     args = parser.parse_args(argv)
     previous = args.replace_from.resolve() if args.replace_from else None
     if previous and not (previous / "scripts/validate_specs.py").is_file():
