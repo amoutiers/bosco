@@ -187,7 +187,33 @@ For **Codex** (which has no `PreToolUse` write hook) and CI pipelines, run `bosc
 | Skills (`/bosco:*`) | [skills/](skills/) | [skills/](skills/) | [skills/](skills/) |
 | Agents (8 roles) | Generated in `~/.gemini/config/plugins/bosco/agents/<role>/agent.md` | Generated in [agents/](agents/) (`<role>.md`) | Generated in [codex/agents/](codex/agents/) (`<role>.toml`), linked to `~/.codex/agents/` |
 | `PreToolUse` hook | [hooks.json](hooks.json) | [hooks/hooks.json](hooks/hooks.json) | Use `bosco-validate` in pre-commit / CI |
-| Multi-wave execution | [scripts/run_feature.py](scripts/run_feature.py) (`run_workflow`) or subagents | Native agents via delivery.py | Native agents via delivery.py |
+| Multi-wave execution | [scripts/run_feature.py](scripts/run_feature.py) (`run_workflow`) or [sandboxed CLI roles](scripts/agy_delivery.py) | Native agents via delivery.py | Native agents via delivery.py |
+
+### Antigravity permissions and unattended runs
+
+For native workflows, review the exact installed `scripts/run_feature.py`,
+workspace and arguments. Grant one-time access for the file and script
+execution in an interactive client or ACP. Review each child agent's tools
+separately. A [command prefix cannot authorize a workflow script](https://antigravity.google/docs/dynamic-workflows/).
+A successful CLI exit or empty answer does not establish a Bosco verdict.
+
+For print mode, start with [agy_delivery.py](scripts/agy_delivery.py) in a
+clean, isolated project. It uses the [same JSON protocol](references/spec-reference.md#7-delivery-protocol)
+and starts a fresh `agy --agent <role> --sandbox` in the assigned worktree
+for each job. Use a configured test home with the Bosco CLI and Antigravity
+roles installed. Store input files outside the project.
+
+```sh
+bosco-doctor && python3 -B /path/to/bosco/scripts/agy_delivery.py < /path/to/plan.json
+# After NOT_RUN, review the plan and approve its exact digest before continuing.
+bosco-doctor && python3 -B /path/to/bosco/scripts/agy_delivery.py < /path/to/approval.json
+```
+
+Only Bosco PASS exits zero. Inspect JSON on other exits. A denied tool,
+CLI failure or unreadable response leaves the job pending. Resume by run
+ID to inspect the job and reconcile its effects before submitting a receipt.
+Never switch dispatch methods automatically after a failed attempt.
+No global permission override or settings edit is needed.
 
 ## Maintaining Bosco
 
