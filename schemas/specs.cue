@@ -293,4 +293,4 @@ import (
 	notes?:    string & #NoTodo
 }
 
-#BoscoVersion: "0.2.0-rc.1"
+#BoscoVersion: "0.2.0"
