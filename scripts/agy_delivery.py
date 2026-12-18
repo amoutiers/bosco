@@ -13,7 +13,9 @@ def dispatch(job):
     if step in ("challenger", "verifier"):
         fields = "verdict, blocking_findings (array of strings), checks_run (array of strings), revision"
         instruction = ("Review the proposed plan only. APPROVE or REVISE. Implementation is pending."
-                       if step == "challenger" else "Use PASS, FAIL or BLOCKED. List only exact successful checks.")
+                       if step == "challenger" else "Use PASS, FAIL or BLOCKED. Run bosco-validate --strict --check-unowned "
+                       "as a standalone command with no trailing dot or path. Run each project check "
+                       "separately. List only exact successful commands, one per checks_run entry.")
         instruction += " Read only. Include the full revision and report every blocker."
     else:
         fields = "status, commit, changed_files (array of strings), checks_run (array of strings), handoff_notes"

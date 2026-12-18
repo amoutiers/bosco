@@ -47,3 +47,10 @@ class TestAgy(unittest.TestCase):
                     patch.object(subprocess, "run") as cli:
                 self.assertEqual(agy.run(Path.cwd(), {"run_id": "test"})["status"], status)
                 cli.assert_not_called()
+
+    def test_verifier_receives_literal_required_command(self):
+        with patch.object(subprocess, "run", return_value=self.result()) as cli:
+            agy.dispatch(self.job)
+            prompt = cli.call_args.args[0][-1]
+            self.assertIn("bosco-validate --strict --check-unowned", prompt)
+            self.assertIn("no trailing dot", prompt)
