@@ -115,7 +115,7 @@ class Distribution(unittest.TestCase):
         self.assertEqual(before, self.run_cli("bosco-validate", "--version"))
         self.run_cli("bosco-doctor")
 
-    def test_mixed_cache_and_toolchain(self):
+    def test_mixed_cache(self):
         self.install(self.a)
         cache = self.home / ".codex/plugins/cache/bosco/bosco/0.1.0"
         shutil.copytree(self.b, cache)
@@ -124,10 +124,21 @@ class Distribution(unittest.TestCase):
         self.run_cli("bosco-doctor")
         (cache / "scripts/validate_specs.py").write_text("# stale")
         self.assertIn("cache", self.run_cli("bosco-doctor", success=False))
+
+    def test_cue_minimum_version(self):
+        self.install(self.a)
         cue = self.bin / "cue"
-        cue.write_text("#!/bin/sh\necho 'cue version v0.17.0'\n")
-        cue.chmod(0o755)
-        self.assertIn("incompatible", self.run_cli("bosco-doctor", success=False))
+        for version in ("v0.18.0", "v0.18.1", "v0.18.10+build.2", "v0.19.0", "v1.0.0"):
+            with self.subTest(version=version):
+                cue.write_text(f"#!/bin/sh\necho 'cue version {version}'\n")
+                cue.chmod(0o755)
+                self.run_cli("bosco-doctor")
+        for version in ("v0.9.9", "v0.17.99", "v0.18.0-rc.1", "v0.18", "v0.18.0oops", "unknown"):
+            with self.subTest(version=version):
+                cue.write_text(f"#!/bin/sh\necho 'cue version {version}'\n")
+                self.assertIn("requires CUE >= 0.18.0", self.run_cli("bosco-doctor", success=False))
+        cue.write_text("#!/bin/sh\necho 'cue version v0.18.1'\nexit 1\n")
+        self.run_cli("bosco-doctor", success=False)
 
     def test_generated_and_manifests(self):
         self.run_cli(sys.executable, ROOT / "scripts/install.py", "--check")

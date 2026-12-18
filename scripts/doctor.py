@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 
+MIN_CUE = (0, 18, 0)
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = json.loads((ROOT / "plugin.json").read_text())["version"]
 MANIFESTS = ("plugin.json", ".antigravity-plugin/plugin.json", ".claude-plugin/plugin.json",
@@ -43,13 +44,16 @@ def diagnose():
     if sys.version_info < (3, 10):
         issues.append("incompatible Python (requires 3.10+)")
     cue = shutil.which("cue")
+    minimum = ".".join(map(str, MIN_CUE))
     if cue:
         result = subprocess.run([cue, "version"], capture_output=True, text=True)
-        print(cue, result.stdout.partition("\n")[0])
-        if result.returncode or not re.match(r"cue version v0\.18\.0\b", result.stdout):
-            issues.append("incompatible CUE (tested version v0.18.0)")
+        version = result.stdout.partition("\n")[0].strip()
+        print(cue, version)
+        match = re.fullmatch(r"cue version v([0-9]+)\.([0-9]+)\.([0-9]+)(?:\+[a-zA-Z0-9.-]+)?", version)
+        if result.returncode or not match or tuple(map(int, match.groups())) < MIN_CUE:
+            issues.append(f"incompatible CUE (requires CUE >= {minimum}, stable releases only)")
     else:
-        issues.append("missing CUE")
+        issues.append(f"missing CUE (requires CUE >= {minimum})")
     home = Path.home()
     codex = Path(os.getenv("CODEX_HOME", home / ".codex"))
     claude = Path(os.getenv("CLAUDE_CONFIG_DIR", home / ".claude"))

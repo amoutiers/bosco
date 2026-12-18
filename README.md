@@ -19,7 +19,7 @@ In the same way, this plugin keeps a codebase shipshape: it turns high-level int
 ## Prerequisites
 
 - **Python 3.10+** (`python3 --version`)
-- **CUE CLI v0.18.0** (`brew install cue`, verify with `cue version`)
+- **CUE CLI v0.18.0 or later** (stable releases). Check the version on `PATH` with `cue version`.
 - **`~/.local/bin` on `PATH`** to invoke `bosco-validate` directly from any repository
 - At least one supported harness: **Antigravity**, **Claude Code**, or **Codex**
 
