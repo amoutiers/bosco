@@ -73,7 +73,7 @@ def prepare(root, args, revision):
             if not segments(pattern):
                 raise ValueError("Empty grant")
             for other, grant in grants.items():
-                if any(intersects(segments(pattern), segments(p), "**") for p in grant["paths"]):
+                if any(intersects(segments(pattern), segments(p), "**") for p in grant.get("paths", [])):
                     raise ValueError(f"Ambiguous grant for {role} and {other}: {pattern}")
         grants[role] = rule
     contracts = [p for p in report["specs"] if p.endswith(".contract.cue")]
