@@ -81,6 +81,15 @@ binding: acceptance: {
                 if edit.startswith("rows.pop(") and edit != "rows.pop()":
                     self.assertIn("PARTIAL", [v["coverage"] for v in report["verification"]])
 
+    def test_nested_snapshot_does_not_inherit_parent_revision(self):
+        subprocess.run(["git","init","-q"], cwd=self.root, check=True)
+        subprocess.run(["git","-c","user.name=Fixture","-c","user.email=fixture@example.invalid",
+                        "commit","--allow-empty","-qm","outer"], cwd=self.root, check=True)
+        nested = self.root / "snapshot"
+        self.write("snapshot/.git/placeholder")
+        import verification
+        self.assertEqual(verification.current_revision(nested, "snapshot-id"), "snapshot-id")
+
 
 def runner(root, edit=""):
     """Synthetic trusted producer for protocol tests only."""
