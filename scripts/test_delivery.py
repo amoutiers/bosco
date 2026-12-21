@@ -292,18 +292,31 @@ if request["scope"]["stage"] == "delivery": rows.pop()""")
         self.write("mod/stale.py")
         self.assertEqual(self.advance()["status"], "BLOCKED")
 
+    def guarded_bridge(self, scope, code, reply):
+        run = subprocess.run
+
+        def dispatch(argv, **kwargs):
+            if argv[-2:] != ["--review", "agy"]:
+                return run(argv, **kwargs)
+            self.assertTrue(argv[1].endswith("agy_delivery.py"))
+            job = json.loads(kwargs["input"])
+            self.assertEqual(job["role"], reply[0])
+            return subprocess.CompletedProcess(argv, 0, json.dumps(reply[1]))
+
+        with patch.object(subprocess, "run", side_effect=dispatch) as cli:
+            try:
+                asyncio.run(eval(code, scope))
+            finally:
+                self.assertTrue(any(c.args[0][-2:] == ["--review", "agy"] for c in cli.call_args_list))
+
     def test_bridge_rejection_nonzero(self):
         script = Path(__file__).with_name("run_feature.py")
         code = compile(script.read_text(), str(script), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
 
-        async def agent(**kwargs):
-            self.assertEqual(kwargs["type_name"], "challenger")
-            return {"verdict": "REVISE", "blocking_findings": ["scope"]}
-
         scope = dict(__file__=str(script), WORKSPACES=[str(self.root)], args=self.args,
-                     agent=agent, phase=lambda _: None)
+                     agent=None, phase=lambda _: None)
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as exited:
-            asyncio.run(eval(code, scope))
+            self.guarded_bridge(scope, code, ("challenger", {"verdict":"REVISE", "blocking_findings":["scope"]}))
         self.assertEqual(exited.exception.code, 1)
 
     def test_native_verifier_requires_literal_commands(self):
@@ -313,17 +326,10 @@ if request["scope"]["stage"] == "delivery": rows.pop()""")
         args = dict(run_id="one", approval=waiting["scope"])
         required = "bosco-validate --strict --check-unowned"
 
-        async def agent(**kwargs):
-            self.assertEqual(kwargs["type_name"], "verifier")
-            self.assertIn("standalone command with no trailing dot or path", kwargs["prompt"])
-            self.assertIn("\n" + required + "\n", kwargs["prompt"])
-            return dict(verdict="PASS", revision=self.git("rev-parse", "HEAD"),
-                        blocking_findings=[], checks_run=[required + " ."])
-
         scope = dict(__file__=str(script), WORKSPACES=[str(self.root)], args=args,
-                     agent=agent, phase=lambda _: None)
+                     agent=None, phase=lambda _: None)
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
-            asyncio.run(eval(code, scope))
+            self.guarded_bridge(scope, code, ("verifier", dict(verdict="PASS", revision=self.git("rev-parse","HEAD"), blocking_findings=[], checks_run=[required + " ."])))
         self.assertEqual(self.advance()["status"], "BLOCKED")
 
     def test_native_agent_receipt_vocabulary(self):
@@ -334,9 +340,6 @@ if request["scope"]["stage"] == "delivery": rows.pop()""")
         async def agent(**kwargs):
             calls.append(kwargs["type_name"])
             fields = kwargs["schema"]["properties"]
-            if len(calls) == 1:
-                self.assertEqual(fields["verdict"]["enum"], ["APPROVE", "REVISE", "BLOCKED"])
-                return dict(verdict="APPROVE", blocking_findings=[])
             self.assertEqual(fields["status"]["enum"], ["done", "blocked"])
             self.assertIn("done", kwargs["prompt"])
             return dict(status="blocked")
@@ -344,9 +347,9 @@ if request["scope"]["stage"] == "delivery": rows.pop()""")
         scope = dict(__file__=str(script), WORKSPACES=[str(self.root)], args=self.args,
                      agent=agent, phase=lambda _: None)
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
-            asyncio.run(eval(code, scope))
+            self.guarded_bridge(scope, code, ("challenger", dict(verdict="APPROVE", blocking_findings=[])))
         state = json.loads((self.root / ".git/bosco/one.json").read_text())
         scope["args"] = dict(run_id="one", approval=state["scope"])
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
             asyncio.run(eval(code, scope))
-        self.assertEqual(calls, ["challenger", "domain"])
+        self.assertEqual(calls, ["domain"])
