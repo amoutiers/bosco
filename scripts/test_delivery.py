@@ -85,7 +85,7 @@ binding: {roles:{
 },contention_files:["mod/shared.md","mod/shared/**"],contract_freeze:commands:["generate"]}
 ''')
         self.write("mod/a.feature.cue", test_scope.FEATURE.replace("missing.py", "test_api"))
-        env = patch.dict(os.environ, BOSCO_RUNNER=str(runner(self.root)))
+        env = patch.dict(os.environ, BOSCO_RUNNER=str(runner(self.root, "for row in rows: row.update(discrepancies=[])")))
         env.start()
         self.addCleanup(env.stop)
         self.write("mod/a.contract.cue", test_scope.CONTRACT)
@@ -215,6 +215,14 @@ binding: {roles:{
     def test_shared_edit(self):
         self.assertEqual(self.complete(self.start()["job"], shared=True)["status"], "BLOCKED")
 
+    def test_freeze_requires_contract_verifier(self):
+        runner(self.root)
+        result = self.start()
+        for _ in range(3):
+            result = self.complete(result["job"])
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("discrepancies", result["reason"])
+
     def test_failed_generation(self):
         result = self.start()
         for _ in range(3):
@@ -222,7 +230,8 @@ binding: {roles:{
         self.assertIn("generation failed", result["reason"])
 
     def test_qualification_rejects_missing_result_on_resume(self):
-        runner(self.root, "rows.pop()")
+        runner(self.root, """for row in rows: row.update(discrepancies=[])
+if request["scope"]["stage"] == "delivery": rows.pop()""")
         result = self.start()
         for step in self.steps:
             result = self.complete(result["job"])

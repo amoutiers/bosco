@@ -229,3 +229,20 @@ requirements: [{id:"REQ-01", statement:"Emit one record.", scenarios:["SC-01"]}]
   inventory, outcomes and manual receipts in the project's retained acceptance
   store. A local runner journal alone is temporary. Retrieve former specs with
   `git show <revision>:<path>`. Keep only active specs in discovery.
+
+## Contract comparison
+
+The trusted executable also implements the contract verifier. Each contract
+check has kind `contract` and target equal to the repository-relative spec
+path. Look it up in `scope.contracts`. Resolve artifact paths relative to that
+spec. Map the declared producer and consumer identities to actual sources using
+project configuration. Compare the producer and generated outputs at freeze
+and include every consumer at delivery. Return a mandatory `discrepancies`
+array with file, operation and mismatch details. Any entry blocks even when
+the outcome says PASS. Use BLOCKED if extraction is unavailable.
+
+Run `--qualify --stage freeze` to check only this surface before consumers
+exist. Normal qualification repeats the comparison on the integrated tree.
+See [the JSON comparator](../scripts/test_contract.py) for a minimal example
+where filenames identify participants and the entire operations array serves
+as the extracted surface. Projects supply their own extraction and comparison.

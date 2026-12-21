@@ -132,12 +132,12 @@ def request(root, directory, state, step):
                 prompt=instructions + "\n" + json.dumps(context))
 
 
-def qualify(root, plan, revision):
+def qualify(root, plan, revision, stage="delivery"):
     runner = os.environ.get("BOSCO_RUNNER")
     if not runner or verification.producer(runner) != plan["producer"]:
         return {"failures": ["Missing or changed trusted runner. Reopen approval."]}
     return validate_report([root / d for d in plan["dirs"]], root, qualify=True,
-                           revision=revision, roles=plan["roles"], runner=runner)
+                           revision=revision, stage=stage, roles=plan["roles"], runner=runner)
 
 
 def check_reply(root, state, job, reply):
@@ -212,6 +212,12 @@ def check_reply(root, state, job, reply):
                 if error or any(not (root / path).parent.joinpath(f).is_file()
                                 for f in contract.get("generated_artifacts", [])):
                     raise ValueError("Contract generation failed")
+            if plan["contracts"]:
+                report = qualify(root, plan, commit, "freeze")
+                state["freeze"] = report
+                if report["failures"]:
+                    state["reason"] = str(report["failures"])
+                    return "BLOCKED"
         state["head"] = commit
     return "done"
 

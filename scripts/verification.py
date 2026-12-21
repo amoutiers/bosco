@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
-KINDS = {"file", "test", "suite", "visual", "manual", "native"}
+KINDS = {"contract", "file", "test", "suite", "visual", "manual", "native"}
 OUTCOMES = {"PASS", "FAIL", "SKIPPED", "BLOCKED", "NOT_RUN", "DISABLED"}
 
 
@@ -150,6 +150,14 @@ def execute(root, report, runner):
         state = "UNRESOLVED"
         if row and row["resolved"] and item["state"] != "UNRESOLVED":
             state = row["outcome"] if row["revision"] == report["revision"] else "STALE"
+        if row and item["ref"]["kind"] == "contract":
+            discrepancies = row.get("discrepancies")
+            if not isinstance(discrepancies, list):
+                raise ValueError(f"Missing contract discrepancies: {item['spec']}")
+            if discrepancies:
+                state = "FAIL"
+                report["failures"].setdefault(item["spec"], []).append(
+                    f"Verification contract discrepancies: {discrepancies}")
         if row:
             item.update(row)
         item["state"] = state

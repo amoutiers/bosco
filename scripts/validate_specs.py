@@ -633,7 +633,7 @@ def _error_code(message):
 def validate_report(targets, repo_root=None, strict=False, require_verified_by=False,
                     check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False, runner=None, roles=()):
     failures = {}
-    report = dict(verification=[], revision=None, checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
+    report = dict(surfaces={}, verification=[], revision=None, checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
     valid = []
     for path in targets:
         if not path.exists():
@@ -654,8 +654,9 @@ def validate_report(targets, repo_root=None, strict=False, require_verified_by=F
                     report["revision"] = verification.current_revision(root, revision)
             except (OSError, ValueError, TypeError) as exc:
                 failures.setdefault(str(root), []).append(f"Verification evidence: {exc}")
-            _validate_project(report, root, valid, strict or qualify, require_verified_by or qualify,
-                              check_unowned or qualify, stage, checks, qualify)
+            final = qualify and stage == "delivery"
+            _validate_project(report, root, valid, strict or final, require_verified_by or final,
+                              check_unowned or final, stage, checks, final)
             if qualify and report["revision"] and not failures:
                 try:
                     if evidence:
@@ -664,7 +665,13 @@ def validate_report(targets, repo_root=None, strict=False, require_verified_by=F
                     paths = [p.relative_to(root).as_posix() for p in valid]
                     report["scope"] = dict(paths=paths, specs=report["specs"], roles=sorted(set(roles)), stage=stage)
                     report["acceptance"] = binding.get("acceptance", {})
-                    for ref in verification.project_checks(binding, roles, paths[0]):
+                    report["scope"]["contracts"] = report["surfaces"]
+                    if stage == "freeze":
+                        report["verification"] = []
+                    for path in report["surfaces"]:
+                        report["verification"].append(dict(spec=path, id="contract",
+                            ref=dict(kind="contract", target=path), state="DECLARED"))
+                    for ref in ([] if stage == "freeze" else verification.project_checks(binding, roles, paths[0])):
                         report["verification"].append(dict(spec=".agents/bosco.policy.cue",
                             id=ref["target"], ref=ref, state="DECLARED"))
                     if not failures:
@@ -716,6 +723,7 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
                 errors.append(f"Duplicate spec identity {identity}, first declared in {ids[identity]}")
             ids.setdefault(identity, spec)
             if data["type"] == "contract":
+                report["surfaces"][spec.relative_to(root).as_posix()] = data
                 report["contracts"].append(dict(
                     id=data["id"], consumers=data["consumers"], compatibility=data["compatibility"],
                     referenced_by=sorted(p.relative_to(root).as_posix() for p, refs in edges.items() if spec in refs),
@@ -726,7 +734,7 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
                 report["verification"].append(dict(spec=spec.relative_to(root).as_posix(), id="visual",
                     ref=dict(kind="visual", target=data["id"]), state="DECLARED"))
             files, _ = _resolve_owned_files(spec.parent, data.get("owns", []))
-            if strict and stage != "brief":
+            if (strict and stage != "brief") or stage == "freeze":
                 for ref in data.get("generated_artifacts", []):
                     file = (spec.parent / ref).resolve()
                     if not file.is_relative_to(root) or not file.is_file():
@@ -828,8 +836,8 @@ def main(argv: list[str] | None = None) -> int:
         print(identity())
         return 0
     targets = [Path(p) for p in args.paths]
-    if args.qualify and args.stage != "delivery":
-        parser.error("--qualify requires --stage delivery")
+    if args.qualify and args.stage == "brief":
+        parser.error("--qualify requires --stage delivery or freeze")
     report = validate_report(targets, args.repo_root, args.strict, args.require_verified_by,
                              args.check_unowned, args.stage, args.evidence, args.revision, args.qualify, args.runner, args.role)
     failures = report["failures"]
