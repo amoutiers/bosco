@@ -205,6 +205,23 @@ binding: {roles:{
                                     changed_files=["mod/" + name])
                 self.assertIn(reason, result.get("reason", ""))
 
+    def test_literal_json_and_unresolved_parameters(self):
+        for i, value in enumerate(('{"version":2,"meta":{"total":5}}', '{}', '{unknown}',
+                                   '{broken', '}', '$var', '<name>', '{"key":"{name}"}')):
+            with self.subTest(value=value):
+                command = "check {feature_dir} '" + value + "'"
+                self.write(".agents/bosco.policy.cue", test_scope.POLICY + """
+binding: roles: client: {paths:["mod/client.md"], checks:%s}
+""" % json.dumps([command]))
+                self.git("commit", "-qam", "Check parameters")
+                result = self.advance(**dict(self.args, run_id=str(i), roles=["client"]))
+                if i < 2:
+                    self.assertEqual(result["status"], "PENDING", result)
+                    plan = json.loads(result["job"]["prompt"].splitlines()[-1])["plan"]
+                    self.assertEqual(plan["grants"]["client"]["checks"], ["check mod '" + value + "'"])
+                else:
+                    self.assertIn("Unresolved command", result.get("reason", ""))
+
     def test_inactive_role_can_be_absent_or_have_checks_only(self):
         self.write(".agents/bosco.policy.cue", test_scope.POLICY + """
 binding: roles: {

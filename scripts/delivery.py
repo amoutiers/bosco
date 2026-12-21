@@ -43,6 +43,19 @@ def save(path, state):
     Path(out.name).replace(path)
 
 
+def unresolved(command):
+    if re.search(r"<[^>]+>|\$\w+|\{[\w.-]+\}", command):
+        return True
+    # Skip complete JSON objects only. A stray brace still blocks approval.
+    offset = 0
+    while match := re.search(r"[{}]", command[offset:]):
+        try:
+            _, offset = json.JSONDecoder().raw_decode(command, offset + match.start())
+        except json.JSONDecodeError:
+            return True
+    return False
+
+
 def prepare(root, args, revision):
     dirs = [inside(root, d) for d in [args["feature_dir"], *args.get("extra_dirs", [])]]
     roles = args.get("roles")
@@ -90,7 +103,7 @@ def prepare(root, args, revision):
     for commands in [plan["checks"], plan["generation"], *(g.get("checks", []) for g in grants.values())]:
         for i, command in enumerate(commands):
             commands[i] = command.replace("{feature_dir}", dirs[0])
-            if re.search(r"[{}]|<[^>]+>|\$\w+", commands[i]):
+            if unresolved(commands[i]):
                 raise ValueError(f"Unresolved command: {command}")
     return dict(plan=plan, scope=digest(plan), head=revision, history=[], round=0)
 
