@@ -205,6 +205,18 @@ binding: {roles:{
                                     changed_files=["mod/" + name])
                 self.assertIn(reason, result.get("reason", ""))
 
+    def test_inactive_role_can_be_absent_or_have_checks_only(self):
+        self.write(".agents/bosco.policy.cue", test_scope.POLICY + """
+binding: roles: {
+    adapters: {checks:["generate"]}
+    client: {paths:["mod/client.md"], checks:["generate"]}
+}
+""")
+        self.git("commit", "-qam", "Only the client requires a path grant")
+        result = self.advance(**dict(self.args, roles=["client"]))
+        self.assertEqual(result["status"], "PENDING", result)
+        self.assertEqual(result["job"]["step"], "challenger")
+
     def test_missing_and_overlapping_grants(self):
         self.assertEqual(self.advance(**dict(self.args, roles=["ui"]))["status"], "BLOCKED")
         policy = self.root / ".agents/bosco.policy.cue"
