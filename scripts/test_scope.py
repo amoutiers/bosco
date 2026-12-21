@@ -147,3 +147,30 @@ class Scope(unittest.TestCase):
         self.assertIn("legacy/src.py", data["excluded"])
         self.write("new/core.py")
         self.assertIn("EMPTY", self.check_cli("new")["codes"])
+
+    def test_impact_graph(self):
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                            *args], cwd=self.root, check=True)
+        git("init","-q")
+        schema = self.write("schema/model.py")
+        self.write("schema/a.domain.cue", DOMAIN.replace("src/core.py","model.py"))
+        self.write("import/a.contract.cue", CONTRACT + 'depends_on:["../schema/a.domain.cue"]')
+        self.write("import/out.py")
+        self.write("reader/a.domain.cue", DOMAIN.replace('"core"', '"reader"') +
+                   'depends_on:["../import/out.py"]')
+        self.write("reader/src/core.py")
+        self.write("view/a.feature.cue", FEATURE + '''depends_on:["../reader/a.domain.cue"]
+requirements:[{id:"REQ-01",statement:"Read schema.",scenarios:["SC-01"]}]''')
+        self.write("other/a.feature.cue", FEATURE.replace('"entry"', '"other"'))
+        git("add",".")
+        git("commit","-qm","graph")
+        schema.write_text("changed")
+        data = self.check_cli(".", "--base","HEAD",ok=True)
+        self.assertEqual(len(data["specs"]), 4)
+        self.assertEqual(data["impact"]["view/a.feature.cue"]["requirements"], ["REQ-01"])
+        self.assertEqual(len(self.check_cli(".",ok=True)["specs"]),5)
+        schema.rename(schema.with_name("new.py"))
+        data = self.check_cli(".", "--base","HEAD")
+        self.assertIn("view/a.feature.cue",data["impact"])
+        self.assertIn("model.py",str(data["failures"]))
