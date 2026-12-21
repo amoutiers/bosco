@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import verification
+import impact
 
 SPEC_TYPES = ("policy", "feature", "domain", "contract", "data", "ui", "ops")
 SPEC_SUFFIX_RE = re.compile(r"\.(" + "|".join(SPEC_TYPES) + r")\.cue$")
@@ -553,7 +554,7 @@ def discover_specs(target: Path) -> list[Path]:
     return specs
 
 
-def _scope(root, targets):
+def _scope(root, targets, report=None):
     """Index the project once. Select ancestors, dependencies and competing owners."""
     index = {}
     owners = {}
@@ -591,6 +592,14 @@ def _scope(root, targets):
     for file, claims in owners.items():
         if any(file.is_relative_to(t) for t in targets):
             selected.update(claims)
+    if report and report.get("base"):
+        try:
+            selected, report["impact"], report["fallback"] = impact.select(
+                root, report["base"], index, export_cue_json, detect_spec_type)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.CalledProcessError) as exc:
+            report["fallback"] = [f"Cannot compute impact: {exc}"]
+            report["failures"][str(root)] = report["fallback"]
+            selected = set(index)
     if (root / ".agents/bosco.policy.cue").is_file():
         selected.add(root / ".agents/bosco.policy.cue")
 
@@ -631,9 +640,9 @@ def _error_code(message):
 
 
 def validate_report(targets, repo_root=None, strict=False, require_verified_by=False,
-                    check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False, runner=None, roles=()):
+                    check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False, runner=None, roles=(), base=None):
     failures = {}
-    report = dict(surfaces={}, verification=[], revision=None, checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
+    report = dict(base=base, surfaces={}, verification=[], revision=None, checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
     valid = []
     for path in targets:
         if not path.exists():
@@ -655,7 +664,7 @@ def validate_report(targets, repo_root=None, strict=False, require_verified_by=F
             except (OSError, ValueError, TypeError) as exc:
                 failures.setdefault(str(root), []).append(f"Verification evidence: {exc}")
             final = qualify and stage == "delivery"
-            _validate_project(report, root, valid, strict or final, require_verified_by or final,
+            _validate_project(report, root, valid, strict or final or bool(base), require_verified_by or final,
                               check_unowned or final, stage, checks, final)
             if qualify and report["revision"] and not failures:
                 try:
@@ -699,7 +708,9 @@ def _local_root(target):
 
 def _validate_project(report, root, targets, strict, require_verified_by, check_unowned, stage, checks, qualify):
     failures = report["failures"]
-    specs, edges = _scope(root, targets)
+    specs, edges = _scope(root, targets, report)
+    if report.get("base") and not report.get("fallback"):
+        targets = [p for p in specs if detect_spec_type(p) != "policy"]
     report["specs"] = [s.relative_to(root).as_posix() for s in specs]
     report["checked"] = len(specs)
     binding = load_project_binding(root)
@@ -718,6 +729,12 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
             require_verified_by=require_verified_by, binding_override=binding,
         )
         if data:
+            if "impact" in report:
+                report["impact"].setdefault(spec.relative_to(root).as_posix(), dict(
+                    reason="validation dependency", owner=data.get("owner", data.get("producer")),
+                    requirements=[r["id"] for r in data.get("requirements", [])],
+                    checks=[ref for item in data.get("scenarios", []) + data.get("invariants", [])
+                            for ref in verification.references(item) if ref], deleted=False))
             identity = (data["type"], data["id"])
             if identity in ids:
                 errors.append(f"Duplicate spec identity {identity}, first declared in {ids[identity]}")
@@ -823,6 +840,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Require verified_by on every feature scenario.",
     )
     parser.add_argument("--evidence", type=Path, help="Project JSON inventory and execution results.")
+    parser.add_argument("--base", help="Compute affected specs from this Git revision to the working tree.")
     parser.add_argument("--runner", help="Absolute path of a trusted local check producer.")
     parser.add_argument("--role", action="append", default=[], help="Applicable implementation role.")
     parser.add_argument("--revision", help="Expected HEAD or immutable source snapshot ID.")
@@ -836,10 +854,12 @@ def main(argv: list[str] | None = None) -> int:
         print(identity())
         return 0
     targets = [Path(p) for p in args.paths]
+    if args.base and (args.qualify or args.paths != ["."]):
+        parser.error("--base requires a whole-project comparison without --qualify")
     if args.qualify and args.stage == "brief":
         parser.error("--qualify requires --stage delivery or freeze")
     report = validate_report(targets, args.repo_root, args.strict, args.require_verified_by,
-                             args.check_unowned, args.stage, args.evidence, args.revision, args.qualify, args.runner, args.role)
+                             args.check_unowned, args.stage, args.evidence, args.revision, args.qualify, args.runner, args.role, args.base)
     failures = report["failures"]
     checked = report["checked"]
     if args.json:

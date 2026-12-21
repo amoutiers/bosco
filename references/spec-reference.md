@@ -246,3 +246,13 @@ exist. Normal qualification repeats the comparison on the integrated tree.
 See [the JSON comparator](../scripts/test_contract.py) for a minimal example
 where filenames identify participants and the entire operations array serves
 as the extracted surface. Projects supply their own extraction and comparison.
+
+## Change impact
+
+From the repository root run `bosco-validate --base HEAD --check-unowned --json`.
+The comparison includes untracked files and both sides of renames. Inspect
+`impact` for direct changes, transitive links, deleted specs and validation
+dependencies. Inspect `fallback` for uncertainty such as ownership globs,
+removed claims, policy changes or broken links. Maintain explicit depends_on
+or contracts edges for logical consumers. Names alone do not describe imports.
+Use whole-project qualification for delivery.
