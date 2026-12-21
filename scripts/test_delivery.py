@@ -16,6 +16,10 @@ import test_scope
 
 
 class TestInstallation(unittest.TestCase):
+    def test_read_only_roles(self):
+        for role in ("challenger", "verifier"):
+            self.assertIn('sandbox_mode = "read-only"', install.render_codex_agent(role, role, role))
+
     def test_codex_refuses_existing_file_directory_or_foreign_link(self) -> None:
         role = ("lead", "orchestrator", "Lead", "Lead instructions")
         for kind in ("file", "directory", "link"):
@@ -73,7 +77,11 @@ class TestWorkflow(unittest.TestCase):
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
         self.write(".agents/bosco.policy.cue", test_scope.POLICY + '''
-binding: {contention_files:["mod/shared.md"],contract_freeze:commands:["generate"]}
+binding: {roles:{
+ domain:{paths:["mod/domain.md","mod/shared/**"],checks:["generate"]}
+ adapters:{paths:["mod/adapters.md"],checks:["generate"]}
+ client:{paths:["mod/client.md"],checks:["generate"]}
+},contention_files:["mod/shared.md","mod/shared/**"],contract_freeze:commands:["generate"]}
 ''')
         self.write("mod/a.feature.cue", test_scope.FEATURE)
         self.write("mod/a.contract.cue", test_scope.CONTRACT)
@@ -170,6 +178,35 @@ binding: {contention_files:["mod/shared.md"],contract_freeze:commands:["generate
         self.write("concurrent.md", "preserve")
         self.assertEqual(self.complete(job)["status"], "BLOCKED")
         self.assertEqual((self.root / "concurrent.md").read_text(), "preserve")
+
+    def test_role_boundaries(self):
+        for i, (name, checks, reason) in enumerate([
+            ("shared/deep/file.md", ["generate"], "Lead-only"),
+            ("client.md", ["generate"], "role"),
+            ("domain.md", ["wrong"], "checks"),
+            ("new.domain.cue", ["generate"], "specifications"),
+        ]):
+            with self.subTest(name=name):
+                self.args["run_id"] = "one"
+                if i:
+                    self.setUp()
+                job = self.start()["job"]
+                work = Path(job["worktree"])
+                path = work / "mod" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("edit")
+                self.git("add", ".", root=work)
+                self.git("commit", "-qm", "edit", root=work)
+                result = self.reply(job, status="done", checks_run=checks, commit=delivery.head(work),
+                                    changed_files=["mod/" + name])
+                self.assertIn(reason, result.get("reason", ""))
+
+    def test_missing_and_overlapping_grants(self):
+        self.assertEqual(self.advance(**dict(self.args, roles=["ui"]))["status"], "BLOCKED")
+        policy = self.root / ".agents/bosco.policy.cue"
+        policy.write_text(policy.read_text().replace("mod/client.md", "mod/*.md"))
+        self.git("commit", "-qam", "overlap")
+        self.assertEqual(self.advance(**dict(self.args, run_id="overlap"))["status"], "BLOCKED")
 
     def test_shared_edit(self):
         self.assertEqual(self.complete(self.start()["job"], shared=True)["status"], "BLOCKED")

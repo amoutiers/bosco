@@ -96,33 +96,61 @@ def find_repo_root(start: Path) -> Path | None:
         cur = cur.parent
 
 
-def _glob_to_regex(pattern: str) -> re.Pattern[str]:
-    norm = pattern.replace("\\", "/").lstrip("./")
-    parts: list[str] = ["^"]
-    i = 0
-    while i < len(norm):
-        if norm[i : i + 3] == "**/":
-            parts.append("(?:.*/)?")
-            i += 3
-        elif norm[i : i + 2] == "**":
-            parts.append(".*")
-            i += 2
-        elif norm[i] == "*":
-            parts.append("[^/]*")
-            i += 1
-        elif norm[i] == "?":
-            parts.append("[^/]")
-            i += 1
-        else:
-            parts.append(re.escape(norm[i]))
-            i += 1
-    parts.append("$")
-    return re.compile("".join(parts))
+def segments(name):
+    path = Path(name.replace(chr(92), "/"))
+    if path.is_absolute() or ".." in path.parts or re.match(r"^[A-Za-z]:", str(path)):
+        raise ValueError(f"Expected repository-relative path: {name}")
+    return path.parts
+
+
+def intersects(left, right, wildcard):
+    """Intersect two glob automata. A wildcard loops or advances without input."""
+    pending = [(0, 0)]
+    visited = set()
+    while pending:
+        i, j = pending.pop()
+        if (i, j) in visited:
+            continue
+        visited.add((i, j))
+        if i == len(left) and j == len(right):
+            return True
+        a = left[i] if i < len(left) else None
+        b = right[j] if j < len(right) else None
+        if a == wildcard:
+            pending.append((i + 1, j))
+        if b == wildcard:
+            pending.append((i, j + 1))
+        if a is None or b is None:
+            continue
+        if (wildcard in (a, b) or a == b or
+                (wildcard == "*" and "?" in (a, b)) or
+                (wildcard == "**" and intersects(a, b, "*"))):
+            pending.append((i + (a != wildcard), j + (b != wildcard)))
+    return False
 
 
 def _matches_any_glob(rel_path: str, patterns: list[str]) -> bool:
-    norm = rel_path.replace("\\", "/").lstrip("./")
-    return any(_glob_to_regex(p).match(norm) for p in patterns)
+    parts = segments(rel_path)
+    for pattern in patterns:
+        pending = [(0, 0)]
+        seen = set()
+        rule = segments(pattern)
+        while pending:
+            i, j = pending.pop()
+            if (i, j) in seen:
+                continue
+            seen.add((i, j))
+            if j == len(rule):
+                if i == len(parts):
+                    return True
+            elif rule[j] == "**":
+                pending.append((i, j + 1))
+                if i < len(parts):
+                    pending.append((i + 1, j))
+            elif i < len(parts) and re.fullmatch(
+                    re.escape(rule[j]).replace(r"\*", ".*").replace(r"\?", "."), parts[i], re.S):
+                pending.append((i + 1, j + 1))
+    return False
 
 
 def _strip_package_line(cue_text: str) -> str:
