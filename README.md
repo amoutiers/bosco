@@ -118,6 +118,7 @@ binding: {
 		max_nesting_depth: 6
 	}
 	roles: {
+		domain: {paths:["src/core/**"], checks:["test-core"]}
 		verifier: {
 			checks: ["bosco-validate --strict --check-unowned"]
 		}
@@ -183,7 +184,7 @@ bosco-validate --strict --check-unowned <dir>
 # Optional flags: resolve all SC and INV references using the project inventory
 bosco-validate --strict --check-unowned --require-verified-by --evidence /path/to/checks.json --json <dir>
 # Require passing results on the current clean revision
-bosco-validate --qualify --evidence /path/to/checks.json <dir>
+bosco-validate --qualify --runner /absolute/trusted-runner --role domain <dir>
 ```
 
 Exit codes: `0` when all discovered specs pass; `1` when any check fails.

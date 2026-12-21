@@ -1,5 +1,7 @@
 """Consume project-produced check results without executing project commands."""
 import json
+import hashlib
+import os
 from pathlib import Path
 import subprocess
 
@@ -26,6 +28,10 @@ def read_evidence(path):
     if not path:
         return {}
     rows = json.loads(Path(path).read_text(encoding="utf-8"))
+    return parse_rows(rows)
+
+
+def parse_rows(rows):
     if not isinstance(rows, list):
         raise ValueError("expected an array of check results")
     checks = {}
@@ -66,26 +72,92 @@ def current_revision(root, requested):
 def inspect_checks(root, spec, data, checks, revision, required, qualify, report):
     errors = []
     for item in data.get("scenarios", []) + data.get("invariants", []):
-        ref = normalize(item.get("verified_by"))
-        row = checks.get(json.dumps(ref, sort_keys=True))
-        state = "DECLARED" if ref else "MISSING"
-        if ref:
-            file = ref["target"] if ref["kind"] == "file" else ref.get("file")
-            path = (root / file).resolve() if file else None
-            if path and (not path.is_relative_to(root) or not path.is_file()):
-                state = "UNRESOLVED"
-            elif row and not row["resolved"]:
-                state = "UNRESOLVED"
-            elif row and revision and row["revision"] != revision:
-                state = "STALE"
-            elif row and revision:
-                state = row["outcome"]
-            elif row or ref["kind"] == "file":
-                state = "RESOLVED"
-            elif required:
-                state = "UNRESOLVED"
-        report.append(dict(spec=spec.relative_to(root).as_posix(), id=item["id"], ref=ref,
-                           state=state, outcome=row and row["outcome"], revision=row and row["revision"]))
-        if (qualify and state != "PASS") or (required and state in {"UNRESOLVED", "DISABLED", "MISSING", "STALE"}):
-            errors.append(f"Verification {item['id']}: {state} {ref}")
+        for ref in references(item):
+            row = checks.get(json.dumps(ref, sort_keys=True))
+            state = "DECLARED" if ref else "MISSING"
+            if ref:
+                file = ref["target"] if ref["kind"] == "file" else ref.get("file")
+                path = (root / file).resolve() if file else None
+                if path and (not path.is_relative_to(root) or not path.is_file()):
+                    state = "UNRESOLVED"
+                elif row and not row["resolved"]:
+                    state = "UNRESOLVED"
+                elif row and revision and row["revision"] != revision:
+                    state = "STALE"
+                elif row or ref["kind"] == "file":
+                    state = "RESOLVED"
+                elif required and not qualify:
+                    state = "UNRESOLVED"
+            report.append(dict(spec=spec.relative_to(root).as_posix(), id=item["id"], ref=ref,
+                               state=state, outcome=row and row["outcome"], revision=row and row["revision"]))
+            if (required or qualify) and state in {"UNRESOLVED", "MISSING", "STALE"}:
+                errors.append(f"Verification {item['id']}: {state} {ref}")
     return errors
+
+
+def references(item):
+    value = item.get("verified_by")
+    return [normalize(ref) for ref in (value if isinstance(value, list) else [value])]
+
+
+def producer(runner):
+    if not runner:
+        return None
+    path = Path(runner)
+    if not path.is_absolute():
+        raise ValueError("Trusted runner must be an absolute path")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def project_checks(binding, roles, feature):
+    checks = list(binding.get("static_analysis_checks", []))
+    for role in sorted(set(roles) | {"verifier"}):
+        rule = binding.get("roles", {}).get(role, {})
+        if role != "verifier" and not rule.get("checks"):
+            raise ValueError(f"Missing role rule: {role}")
+        checks.extend(rule.get("checks", []))
+    refs = [dict(kind="suite", target=c.replace("{feature_dir}", feature)) for c in checks]
+    for name, decision in binding.get("acceptance", {}).items():
+        if decision["applicable"]:
+            refs.append(dict(kind=name if name in ("visual","native") else "suite", target=name))
+    return refs
+
+
+def execute(root, report, runner):
+    runner = runner or os.environ.get("BOSCO_RUNNER")
+    identity = producer(runner)
+    if not identity:
+        raise ValueError("Qualification requires a trusted runner")
+    items = report["verification"]
+    expected = {json.dumps(v["ref"], sort_keys=True): v["ref"] for v in items if v["ref"]}
+    request = dict(revision=report["revision"], scope=report["scope"], producer=identity,
+                   checks=list(expected.values()))
+    proc = subprocess.run([runner], input=json.dumps(request), text=True, capture_output=True, cwd=root)
+    if proc.returncode:
+        raise ValueError(f"Runner exited {proc.returncode}")
+    current_revision(root, report["revision"])
+    rows = parse_rows(json.loads(proc.stdout))
+    if rows.keys() - expected.keys():
+        raise ValueError("Unexpected check result")
+    for key, row in rows.items():
+        if row.get("producer") != identity or row.get("scope") != request["scope"]:
+            raise ValueError(f"Untrusted producer or wrong scope: {key}")
+        if not isinstance(row.get("output"), str) or not row["output"].strip():
+            raise ValueError(f"Missing output: {key}")
+    groups = {}
+    for item in items:
+        row = rows.get(json.dumps(item["ref"], sort_keys=True))
+        state = "UNRESOLVED"
+        if row and row["resolved"] and item["state"] != "UNRESOLVED":
+            state = row["outcome"] if row["revision"] == report["revision"] else "STALE"
+        if row:
+            item.update(row)
+        item["state"] = state
+        groups.setdefault((item["spec"], item["id"]), []).append(item)
+        if state != "PASS":
+            report["failures"].setdefault(item["spec"], []).append(
+                f"Verification {item['id']}: {state} {item['ref']}")
+    for group in groups.values():
+        passed = sum(v["state"] == "PASS" for v in group)
+        for v in group:
+            v["coverage"] = "COMPLETE" if passed == len(group) else "PARTIAL" if passed else "NONE"

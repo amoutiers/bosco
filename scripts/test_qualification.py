@@ -6,6 +6,7 @@ import sys
 import unittest
 
 import test_scope
+from test_verification import runner
 
 
 def seed(root):
@@ -16,6 +17,7 @@ def seed(root):
     (root / ".agents/bosco.policy.cue").write_text(test_scope.POLICY + '''
 binding: {
     contention_files:["registry.json"]
+    roles: domain: {paths:["total/core.py"], checks:["python3 -B acceptance.py"]}
     roles: verifier: checks:["python3 -B acceptance.py"]
 }
 ''')
@@ -63,8 +65,14 @@ class NegativeControl(unittest.TestCase):
                 ref = dict(kind="test", target="total", file="acceptance.py")
                 (self.root / ".git/checks.json").write_text(json.dumps([
                     dict(ref=ref, resolved=True, revision=revision, outcome=outcome)]))
-                data = self.check_cli(".", "--qualify", "--evidence", ".git/checks.json", ok=expected == "PASS")
-                self.assertEqual([x["state"] for x in data["verification"]], [expected, expected])
+                program = runner(self.root, """
+import subprocess
+proc = subprocess.run([sys.executable, "-B", "acceptance.py"], capture_output=True, text=True)
+for row in rows:
+    row.update(outcome="FAIL" if proc.returncode else "PASS", output=proc.stderr or "exit 0")
+""")
+                data = self.check_cli(".", "--qualify", "--runner", str(program), ok=expected == "PASS")
+                self.assertEqual([x["state"] for x in data["verification"]], [expected] * 3)
 
 
 if __name__ == "__main__":

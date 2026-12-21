@@ -29,7 +29,7 @@ class Lifecycle(unittest.TestCase):
         original = git("rev-parse", "HEAD")
         receipt = self.write(".git/acceptance.json", json.dumps([dict(ref=dict(kind="file", target="missing.py"),
                                                                     resolved=True, outcome="PASS", revision=original)]))
-        self.check_cli(".", "--qualify", "--evidence", str(receipt), ok=True)
+        self.check_cli(".", "--require-verified-by", "--evidence", str(receipt), ok=True)
         upgraded = feature.read_text().replace('"missing.py"', '{kind:"file",target:"missing.py"}') + '''
 requirements:[{id:"REQ-01",statement:"Emit output.",scenarios:["SC-01"]}]
 decisions:[{id:"DEC-01",choice:"Keep output.",rationale:"Legacy consumers."}]

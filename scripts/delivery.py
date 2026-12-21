@@ -3,6 +3,8 @@
 import fcntl
 import hashlib
 import json
+import os
+import verification
 from pathlib import Path
 import re
 import secrets
@@ -75,7 +77,9 @@ def prepare(root, args, revision):
                     raise ValueError(f"Ambiguous grant for {role} and {other}: {pattern}")
         grants[role] = rule
     contracts = [p for p in report["specs"] if p.endswith(".contract.cue")]
-    plan = dict(grants=grants, goal=args["goal"], dirs=dirs, roles=[r for r in ROLES if r in roles],
+    plan = dict(producer=verification.producer(os.environ.get("BOSCO_RUNNER")),
+                required=[v["ref"] for v in report["verification"]] + verification.project_checks(binding, roles, dirs[0]),
+                acceptance=binding.get("acceptance", {}), grants=grants, goal=args["goal"], dirs=dirs, roles=[r for r in ROLES if r in roles],
                 verify_only=bool(args.get("verify_only")), base=revision, specs=report["specs"],
                 complex=bool(args.get("complex") or contracts or len(dirs) > 1 or len(set(roles)) > 1),
                 shared=binding.get("contention_files", []),
@@ -128,6 +132,14 @@ def request(root, directory, state, step):
                 prompt=instructions + "\n" + json.dumps(context))
 
 
+def qualify(root, plan, revision):
+    runner = os.environ.get("BOSCO_RUNNER")
+    if not runner or verification.producer(runner) != plan["producer"]:
+        return {"failures": ["Missing or changed trusted runner. Reopen approval."]}
+    return validate_report([root / d for d in plan["dirs"]], root, qualify=True,
+                           revision=revision, roles=plan["roles"], runner=runner)
+
+
 def check_reply(root, state, job, reply):
     if not isinstance(reply, dict):
         raise ValueError("Invalid agent reply")
@@ -152,9 +164,11 @@ def check_reply(root, state, job, reply):
         if (verdict != "PASS" or reply.get("blocking_findings") != []
                 or not set(required).issubset(checks)):
             return "BLOCKED"
-        report = validate_report([root / d for d in plan["dirs"]], root, strict=True, check_unowned=True)
+        report = qualify(root, plan, state["head"])
+        state["qualification"] = report
         if report["failures"]:
-            raise ValueError(f"Structural checks failed: {report['failures']}")
+            state["reason"] = str(report["failures"])
+            return "BLOCKED"
         return "PASS"
     if verdict != "done" or not checks:
         return "BLOCKED"
@@ -238,6 +252,8 @@ def transition(root, args):
                 state["round"] += 1
             elif status in FINAL:
                 state["result"] = dict(status=status, revision=state["head"], rounds=state["round"])
+                if "reason" in state:
+                    state["result"]["reason"] = state["reason"]
             save(path, state)
             if "result" in state:
                 return state["result"]

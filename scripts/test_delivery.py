@@ -13,6 +13,7 @@ import subprocess
 import json
 import delivery
 import test_scope
+from test_verification import runner
 
 
 class TestInstallation(unittest.TestCase):
@@ -83,7 +84,10 @@ binding: {roles:{
  client:{paths:["mod/client.md"],checks:["generate"]}
 },contention_files:["mod/shared.md","mod/shared/**"],contract_freeze:commands:["generate"]}
 ''')
-        self.write("mod/a.feature.cue", test_scope.FEATURE)
+        self.write("mod/a.feature.cue", test_scope.FEATURE.replace("missing.py", "test_api"))
+        env = patch.dict(os.environ, BOSCO_RUNNER=str(runner(self.root)))
+        env.start()
+        self.addCleanup(env.stop)
         self.write("mod/a.contract.cue", test_scope.CONTRACT)
         self.git("add", ".")
         self.git("commit", "-qm", "base")
@@ -216,6 +220,15 @@ binding: {roles:{
         for _ in range(3):
             result = self.complete(result["job"], generate=False)
         self.assertIn("generation failed", result["reason"])
+
+    def test_qualification_rejects_missing_result_on_resume(self):
+        runner(self.root, "rows.pop()")
+        result = self.start()
+        for step in self.steps:
+            result = self.complete(result["job"])
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("UNRESOLVED", result["reason"])
+        self.assertEqual(result, self.advance())
 
     def test_pass_is_terminal(self):
         result = self.start()
