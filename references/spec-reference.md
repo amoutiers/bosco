@@ -256,3 +256,13 @@ dependencies. Inspect `fallback` for uncertainty such as ownership globs,
 removed claims, policy changes or broken links. Maintain explicit depends_on
 or contracts edges for logical consumers. Names alone do not describe imports.
 Use whole-project qualification for delivery.
+
+## Budget exceptions
+
+Use `binding.quality_budgets.overrides`, for example
+`[{scope:"mod/table.py",owner:"data",reason:"Lookup table",max_file_lines:800}]`.
+Use spec paths for max_owns_per_spec and source paths for max_file_lines
+or max_nesting_depth. An explicit limit overrides ignores and defaults for
+that metric only. Generated artifacts without ordinary ownership keep their
+historical exemption for unspecified metrics. Overlapping scopes conflict
+regardless of order. Unmatched files retain the global policy.

@@ -27,6 +27,15 @@ import (
 }
 
 #QualityBudgets: {
+    overrides?: [...{
+        scope: #SafeString
+        owner: #SafeString
+        reason: #SafeText
+        max_file_lines?: int & >0
+        max_nesting_depth?: int & >0
+        max_owns_per_spec?: int & >0
+        _limit: (max_file_lines != _|_ || max_nesting_depth != _|_ || max_owns_per_spec != _|_) & true
+    }]
 	max_file_lines?:    int & >0
 	max_owns_per_spec?: int & >0
 	max_nesting_depth?: int & >0

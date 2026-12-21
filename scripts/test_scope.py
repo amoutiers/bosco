@@ -174,3 +174,23 @@ requirements:[{id:"REQ-01",statement:"Read schema.",scenarios:["SC-01"]}]''')
         data = self.check_cli(".", "--base","HEAD")
         self.assertIn("view/a.feature.cue",data["impact"])
         self.assertIn("model.py",str(data["failures"]))
+
+    def test_scoped_budgets(self):
+        for name in ("table.py","near.py","api.generated.py"):
+            self.write("mod/" + name, "data = 1\n" * 4)
+        self.write("mod/a.domain.cue", DOMAIN.replace('"src/core.py"', '"table.py","near.py"'))
+        self.write("mod/api.contract.cue", CONTRACT.replace("out.py","api.generated.py"))
+        rules = [dict(scope="mod/table.py",owner="data",reason="Lookup table",max_file_lines=5),
+                 dict(scope="mod/*.generated.py",owner="tools",reason="Generated API",max_file_lines=3)]
+        def policy(overrides):
+            self.write(".agents/bosco.policy.cue", POLICY + "binding:quality_budgets:" +
+                       json.dumps(dict(max_file_lines=2, overrides=overrides)))
+            return self.check_cli("mod")
+        data = policy(rules)
+        failures = str(data["failures"])
+        self.assertIn("near.py", failures)
+        self.assertNotIn("table.py", failures)
+        self.assertIn("owner=tools", failures)
+        self.assertIn("max_file_lines=3", failures)
+        self.assertIn("conflict", str(policy(rules+[dict(rules[0],scope="mod/**")])["failures"]))
+        self.assertIn("CUE", policy([dict(rules[0],reason="")])["codes"])

@@ -400,6 +400,34 @@ def _detect_spec_cycles(graph: dict[Path, list[Path]]) -> list[list[Path]]:
     return cycles
 
 
+def budget_rules(budgets, errors):
+    rules = []
+    raw = budgets.get("overrides", [])
+    for rule in raw if isinstance(raw, list) else []:
+        if not isinstance(rule, dict) or not isinstance(rule.get("scope"), str):
+            continue
+        try:
+            path = segments(rule["scope"])
+        except ValueError as exc:
+            errors.append(f"Budget rule: {exc}")
+            continue
+        for other in rules:
+            if intersects(path, segments(other["scope"]), "**"):
+                errors.append(f"Budget conflict: {rule['scope']} and {other['scope']}")
+        rules.append(rule)
+    return rules
+
+
+def budget_for(path, rules):
+    return next((r for r in rules if _matches_any_glob(path, [r["scope"]])), {})
+
+
+def budget_label(rule, metric):
+    if metric not in rule:
+        return "scope=global owner=project"
+    return f"scope={rule['scope']} owner={rule.get('owner')} reason={rule.get('reason')}"
+
+
 def validate_spec_content(
     spec_path: Path,
     content: str,
@@ -467,11 +495,14 @@ def validate_spec_content(
 
     # Check max_owns_per_spec immediately (both hook and CLI)
     owns = data.get("owns") or []
-    max_owns = budgets.get("max_owns_per_spec")
+    rules = budget_rules(budgets, errors)
+    relative = spec_path.resolve().relative_to(repo_root.resolve()).as_posix() if repo_root else spec_path.name
+    rule = budget_for(relative, rules)
+    max_owns = rule.get("max_owns_per_spec", budgets.get("max_owns_per_spec"))
     if isinstance(max_owns, int) and isinstance(owns, list) and len(owns) > max_owns:
         errors.append(
             f"Budget violation: spec owns {len(owns)} entries, exceeding max_owns_per_spec={max_owns}. "
-            "Split this module into smaller cohesive specs."
+            f"{budget_label(rule, 'max_owns_per_spec')}"
         )
 
     # Placement rule check against project binding
@@ -501,8 +532,11 @@ def validate_spec_content(
                 elif not path.is_file():
                     errors.append(f"{field}[{idx}]: referenced path does not exist: {ref}")
 
-        if isinstance(owns, list) and owns:
-            owned_files, own_errs = _resolve_owned_files(base_dir, owns)
+        measured = list(owns)
+        if rules:
+            measured.extend(ref for ref in data.get("generated_artifacts", []) if (base_dir / ref).is_file())
+        if measured:
+            owned_files, own_errs = _resolve_owned_files(base_dir, measured)
             errors.extend(own_errs)
             if repo_root:
                 for file in owned_files:
@@ -510,19 +544,24 @@ def validate_spec_content(
                         errors.append(f"owns[...]: file outside project: {file}")
                 owned_files = [f for f in owned_files if f.is_relative_to(repo_root.resolve())]
 
+            ordinary = set(_resolve_owned_files(base_dir, owns)[0]) if rules else set(owned_files)
             max_lines = budgets.get("max_file_lines")
             max_depth = budgets.get("max_nesting_depth")
             indent_width = budgets.get("indent_width")
             ignore_globs = DEFAULT_BUDGET_IGNORE_GLOBS + list(budgets.get("budget_ignore_globs") or [])
 
-            if isinstance(max_lines, int) or isinstance(max_depth, int):
+            if rules or isinstance(max_lines, int) or isinstance(max_depth, int):
                 for fpath in owned_files:
                     rel_display = (
                         str(fpath.relative_to(repo_root.resolve())).replace("\\", "/")
                         if repo_root is not None and fpath.is_relative_to(repo_root.resolve())
-                        else str(fpath)
+                        else fpath.name
                     )
-                    if _matches_any_glob(rel_display, ignore_globs):
+                    rule = budget_for(rel_display, rules)
+                    ignored = _matches_any_glob(rel_display, ignore_globs) or fpath not in ordinary
+                    max_lines = rule.get("max_file_lines", None if ignored else budgets.get("max_file_lines"))
+                    max_depth = rule.get("max_nesting_depth", None if ignored else budgets.get("max_nesting_depth"))
+                    if max_lines is None and max_depth is None:
                         continue
                     lcount, mdepth, wline = _measure_file_metrics(
                         fpath, explicit_indent_width=indent_width if isinstance(indent_width, int) else None
@@ -530,12 +569,12 @@ def validate_spec_content(
                     if isinstance(max_lines, int) and lcount > max_lines:
                         errors.append(
                             f"Budget violation: '{rel_display}' has {lcount} lines "
-                            f"(max_file_lines={max_lines}). Split responsibilities into focused files."
+                            f"(max_file_lines={max_lines}). {budget_label(rule, 'max_file_lines')}"
                         )
                     if isinstance(max_depth, int) and mdepth > max_depth:
                         errors.append(
                             f"Budget violation: '{rel_display}:{wline}' reaches nesting depth {mdepth} "
-                            f"(max_nesting_depth={max_depth}). Flatten control flow or extract helpers."
+                            f"(max_nesting_depth={max_depth}). {budget_label(rule, 'max_nesting_depth')}"
                         )
 
     return errors, data
