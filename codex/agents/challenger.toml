@@ -1,5 +1,6 @@
 name = "challenger"
 description = "Read-only pre-implementation adversarial reviewer that audits *.feature.cue and *.contract.cue against *.policy.cue to catch blind spots, coupling, and edge cases before coding starts."
+sandbox_mode = "read-only"
 developer_instructions = """
 <!-- Bosco 0.2.0 -->
 # Role: Spec Challenger (Pre-Build Design Auditor)

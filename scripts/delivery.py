@@ -10,7 +10,8 @@ import subprocess
 import sys
 import tempfile
 
-from validate_specs import export_cue_json, validate_report
+from validate_specs import (export_cue_json, validate_report, detect_spec_type,
+                            segments, intersects, _matches_any_glob)
 
 ROLES = ("domain", "adapters", "client", "ui", "ops")
 FINAL = ("PASS", "FAIL", "BLOCKED", "NOT_RUN")
@@ -57,8 +58,24 @@ def prepare(root, args, revision):
     if report["failures"] or not any(not p.endswith(".policy.cue") for p in report["specs"]):
         raise ValueError(f"Invalid or missing brief: {report['failures']}")
     binding = policy.get("binding", {})
+    grants = {}
+    rules = binding.get("roles", {})
+    for pattern in binding.get("contention_files", []):
+        segments(pattern)
+    for role in ROLES:
+        rule = rules.get(role, {})
+        paths = rule.get("paths", [])
+        if role in roles and (not paths or not rule.get("checks")):
+            raise ValueError(f"Missing role rule: {role}")
+        for pattern in paths:
+            if not segments(pattern):
+                raise ValueError("Empty grant")
+            for other, grant in grants.items():
+                if any(intersects(segments(pattern), segments(p), "**") for p in grant["paths"]):
+                    raise ValueError(f"Ambiguous grant for {role} and {other}: {pattern}")
+        grants[role] = rule
     contracts = [p for p in report["specs"] if p.endswith(".contract.cue")]
-    plan = dict(goal=args["goal"], dirs=dirs, roles=[r for r in ROLES if r in roles],
+    plan = dict(grants=grants, goal=args["goal"], dirs=dirs, roles=[r for r in ROLES if r in roles],
                 verify_only=bool(args.get("verify_only")), base=revision, specs=report["specs"],
                 complex=bool(args.get("complex") or contracts or len(dirs) > 1 or len(set(roles)) > 1),
                 shared=binding.get("contention_files", []),
@@ -66,6 +83,11 @@ def prepare(root, args, revision):
                 + binding.get("static_analysis_checks", []),
                 generation=binding.get("contract_freeze", {}).get("commands", []),
                 contracts={p: git(root, "rev-parse", f"HEAD:{p}") for p in contracts})
+    for commands in [plan["checks"], plan["generation"], *(g.get("checks", []) for g in grants.values())]:
+        for i, command in enumerate(commands):
+            commands[i] = command.replace("{feature_dir}", dirs[0])
+            if re.search(r"[{}]|<[^>]+>|\$\w+", commands[i]):
+                raise ValueError(f"Unresolved command: {command}")
     return dict(plan=plan, scope=digest(plan), head=revision, history=[], round=0)
 
 
@@ -141,17 +163,24 @@ def check_reply(root, state, job, reply):
     if commit != reply.get("commit"):
         raise ValueError("Handoff revision mismatch")
     git(work, "merge-base", "--is-ancestor", job["revision"], commit)
-    changed = git(work, "diff", "--no-renames", "--name-only", job["revision"], commit).splitlines()
+    changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
+                                       job["revision"], commit], cwd=work).decode().split(chr(0))[:-1]
+    if step in ROLES and not set(plan["grants"][step]["checks"]).issubset(checks):
+        raise ValueError(f"Missing role checks: {step}")
     if step in ROLES and not changed and not state["round"]:
         raise ValueError("No implementation changes")
     if sorted(changed) != sorted(reply["changed_files"]):
         raise ValueError("Handoff file mismatch")
     for path in changed:
-        if path.endswith((".policy.cue", ".feature.cue", ".contract.cue")) or path in plan["specs"]:
+        if chr(92) in path or inside(work, path) != path:
+            raise ValueError(f"Noncanonical path: {path}")
+        if detect_spec_type(Path(path)):
             raise ValueError("Approved specifications changed. Reopen approval.")
-        shared = any(Path(path).match(pattern) for pattern in plan["shared"])
+        shared = _matches_any_glob(path, plan["shared"])
         if shared and step in ROLES:
             raise ValueError(f"Lead-only file: {path}")
+        if step in ROLES and not _matches_any_glob(path, plan["grants"][step]["paths"]):
+            raise ValueError(f"Outside role grant: {path}")
         if not shared and not any(Path(path).is_relative_to(d) for d in plan["dirs"]):
             raise ValueError(f"Outside approved scope: {path}")
     if step in ("integration", "freeze"):

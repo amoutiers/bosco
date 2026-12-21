@@ -128,11 +128,12 @@ def _toml_escape(text: str) -> str:
 
 
 def render_codex_agent(name: str, description: str, body: str) -> str:
+    sandbox = 'sandbox_mode = "read-only"\n' if name in ("challenger", "verifier") else ""
     safe_body = body.replace('"""', '\\"\\"\\"')
     return (
         f'name = "{_toml_escape(name)}"\n'
         f'description = "{_toml_escape(description)}"\n'
-        f'developer_instructions = """\n{safe_body.rstrip()}\n"""\n'
+        f'{sandbox}developer_instructions = """\n{safe_body.rstrip()}\n"""\n'
     )
 
 
