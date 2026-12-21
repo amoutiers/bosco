@@ -55,15 +55,16 @@ def parse_rows(rows):
 
 def current_revision(root, requested):
     if (root / ".git").exists():
-        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True)
-        if head.returncode == 0:
+        head = subprocess.run(["git", "rev-parse", "--show-toplevel", "HEAD"], cwd=root, capture_output=True, text=True)
+        if head.returncode == 0 and Path(head.stdout.splitlines()[0]).resolve() == root.resolve():
+            revision = head.stdout.splitlines()[-1]
             status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"],
                                     cwd=root, capture_output=True, text=True)
             if status.returncode or status.stdout:
                 raise ValueError("qualification requires a clean working tree")
-            if requested and requested != head.stdout.strip():
+            if requested and requested != revision:
                 raise ValueError("requested revision differs from HEAD")
-            return head.stdout.strip()
+            return revision
     if not requested or not requested.strip():
         raise ValueError("provide --revision for an immutable source snapshot")
     return requested
