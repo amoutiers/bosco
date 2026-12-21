@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import json
 import os
 import re
@@ -214,23 +215,17 @@ def collect_ancestor_policies(spec_path: Path, repo_root: Path | None) -> list[P
 def export_cue_json(cue_text: str) -> tuple[dict[str, Any] | None, str | None]:
     if error := _ensure_cue_available():
         return None, error
-    with tempfile.TemporaryDirectory() as tmp:
-        target = Path(tmp) / "target.cue"
-        target.write_text(cue_text, encoding="utf-8")
-        res = subprocess.run(
-            ["cue", "export", str(target), "--out", "json"],
-            capture_output=True,
-            text=True,
-        )
-        if res.returncode != 0:
-            return None, res.stderr.strip() or "cue export failed"
-        try:
-            data = json.loads(res.stdout)
-        except json.JSONDecodeError as exc:
-            return None, f"Failed to decode cue export JSON: {exc}"
-        if not isinstance(data, dict):
-            return None, "Top-level CUE spec must evaluate to a struct/object"
-        return data, None
+    res = subprocess.run(["cue", "export", "-", "--out", "json"], input=cue_text,
+                         capture_output=True, text=True, cwd=SPECS_SCHEMA_FILE.parent)
+    if res.returncode != 0:
+        return None, res.stderr.strip() or "cue export failed"
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError as exc:
+        return None, f"Failed to decode cue export JSON: {exc}"
+    if not isinstance(data, dict):
+        return None, "Top-level CUE spec must evaluate to a struct/object"
+    return data, None
 
 
 def load_project_binding(repo_root: Path | None) -> dict[str, Any]:
@@ -254,54 +249,78 @@ def load_project_binding(repo_root: Path | None) -> dict[str, Any]:
     return binding
 
 
-def _run_cue_vet(
-    spec_type: str,
-    spec_content: str,
-    ancestor_policies: list[Path],
-) -> list[str]:
+def _cue_files(spec_type, spec_content, ancestor_policies):
     schema_def = SCHEMA_DEF_BY_TYPE[spec_type]
+    files = {
+        "cue.mod/module.cue": 'module: "spec.local"\nlanguage: { version: "v0.18.0" }\n',
+        "schemas/specs.cue": SPECS_SCHEMA_FILE.read_text(encoding="utf-8"),
+        "target.cue": _strip_package_line(spec_content),
+    }
+    imports = ['"spec.local/schemas"']
+    constraint_lines: list[str] = []
+
+    if spec_type != "policy":
+        for idx, pol_path in enumerate(ancestor_policies):
+            pkg = f"pol{idx}"
+            raw_pol = _strip_package_line(pol_path.read_text(encoding="utf-8"))
+            files[f"{pkg}/policy.cue"] = f"package {pkg}\n{raw_pol}"
+            imports.append(f'"spec.local/{pkg}"')
+            constraint_lines.append(
+                f"if {pkg}.#constraints.{spec_type} != _|_ {{\n\t{pkg}.#constraints.{spec_type}\n}}"
+            )
+
+    import_block = "import (\n" + "\n".join(f"\t{imp}" for imp in imports) + "\n)\n"
+    check_src = f"{import_block}\nschemas.{schema_def}\n" + "\n".join(constraint_lines) + "\n"
+    files["check.cue"] = check_src
+    return files
+
+
+def _module_path(parent, files):
+    return parent / hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def _write_module(root, files):
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
+def prepare_review(repo, parent):
+    """Stage only CUE sources. Reviewers run vet themselves against current inputs."""
+    for spec in discover_specs(repo):
+        files = _cue_files(detect_spec_type(spec), spec.read_text(encoding="utf-8"),
+                           collect_ancestor_policies(spec, repo))
+        _write_module(_module_path(parent, files), files)
+
+
+def _run_cue_vet(spec_type, spec_content, ancestor_policies):
+    files = _cue_files(spec_type, spec_content, ancestor_policies)
+    if prepared := os.environ.get("BOSCO_CUE_INPUTS"):
+        root = _module_path(Path(prepared), files)
+        actual = {p.relative_to(root).as_posix(): p.read_bytes()
+                  for p in root.rglob("*") if p.is_file()}
+        if actual != {k: v.encode() for k, v in files.items()}:
+            return ["Missing or changed read-only CUE inputs"]
+        return _vet_module(root)
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "cue.mod").mkdir()
-        (root / "cue.mod" / "module.cue").write_text(
-            'module: "spec.local"\nlanguage: { version: "v0.18.0" }\n',
-            encoding="utf-8",
-        )
-        (root / "schemas").mkdir()
-        shutil.copy2(SPECS_SCHEMA_FILE, root / "schemas" / "specs.cue")
+        _write_module(Path(tmp), files)
+        return _vet_module(Path(tmp))
 
-        imports = ['"spec.local/schemas"']
-        constraint_lines: list[str] = []
 
-        if spec_type != "policy":
-            for idx, pol_path in enumerate(ancestor_policies):
-                pkg = f"pol{idx}"
-                pol_dir = root / pkg
-                pol_dir.mkdir()
-                raw_pol = _strip_package_line(pol_path.read_text(encoding="utf-8"))
-                (pol_dir / "policy.cue").write_text(f"package {pkg}\n{raw_pol}", encoding="utf-8")
-                imports.append(f'"spec.local/{pkg}"')
-                constraint_lines.append(
-                    f"if {pkg}.#constraints.{spec_type} != _|_ {{\n\t{pkg}.#constraints.{spec_type}\n}}"
-                )
+def _vet_module(root):
+    res = subprocess.run(
+        ["cue", "vet", "-c", "./check.cue", "./target.cue"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode == 0:
+        return []
 
-        import_block = "import (\n" + "\n".join(f"\t{imp}" for imp in imports) + "\n)\n"
-        check_src = f"{import_block}\nschemas.{schema_def}\n" + "\n".join(constraint_lines) + "\n"
-        (root / "check.cue").write_text(check_src, encoding="utf-8")
-        (root / "target.cue").write_text(_strip_package_line(spec_content), encoding="utf-8")
-
-        res = subprocess.run(
-            ["cue", "vet", "-c", "./check.cue", "./target.cue"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-        )
-        if res.returncode == 0:
-            return []
-
-        raw_err = res.stderr.strip() or res.stdout.strip() or "cue vet failed"
-        lines = [line.strip() for line in raw_err.splitlines() if line.strip()]
-        return [f"CUE validation failed: {' | '.join(lines)}"]
+    raw_err = res.stderr.strip() or res.stdout.strip() or "cue vet failed"
+    lines = [line.strip() for line in raw_err.splitlines() if line.strip()]
+    return [f"CUE validation failed: {' | '.join(lines)}"]
 
 
 def _resolve_owned_files(base_dir: Path, owns: list[Any]) -> tuple[list[Path], list[str]]:

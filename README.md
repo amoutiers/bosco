@@ -298,3 +298,8 @@ roles use agy's own --sandbox. Unsupported hosts block agy review.
 These controls cover local file writes by the launched processes. They
 do not isolate network services, external tools or unrelated processes.
 Native delegation alone has no equivalent qualification.
+
+Codex review stages CUE inputs outside the checkout. The validator checks
+the prepared module against the current spec, policies and schema, then
+runs CUE itself without creating files. Changed or missing inputs fail
+validation. Project checks must also work without temporary writes.
