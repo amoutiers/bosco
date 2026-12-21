@@ -168,6 +168,7 @@ Inspect the response even on exit 1.
   `verify_only:true` with an empty roster for a read-only audit. Contracts,
   multiple layers or directories automatically require challenge for builds.
 * For PENDING invoke a fresh agent of the given role with the exact prompt.
+  For Codex challenger and verifier use the [guarded launcher](../README.md#guarded-review-jobs). Never fall back to unguarded review.
   Workers must use only the assigned absolute worktree. No shared writable
   sessions. The Antigravity bridge handles dispatch and reply. Native callers
   submit `{"run_id":"export-01","token":"…","reply":{…}}`. The challenge

@@ -211,7 +211,7 @@ A successful CLI exit or empty answer does not establish a Bosco verdict.
 
 For print mode, start with [agy_delivery.py](scripts/agy_delivery.py) in a
 clean, isolated project. It uses the [same JSON protocol](references/spec-reference.md#7-delivery-protocol)
-and starts a fresh `agy --agent <role> --sandbox` in the assigned worktree
+and starts a fresh `agy --no-server --agent <role>` in the assigned worktree
 for each job. Use a configured test home with the Bosco CLI and Antigravity
 roles installed. Store input files outside the project.
 
@@ -281,3 +281,20 @@ Because `scripts/install.py` writes symlinks and registers user-scoped plugins, 
 ## License
 
 MIT
+
+### Guarded review jobs
+
+For a pending challenger or verifier, feed the job object alone on stdin to
+`python3 -B /path/to/bosco/scripts/agy_delivery.py --review codex` or
+`--review agy`. Submit the returned object as the reply only on exit zero.
+Codex starts a fresh read-only parent with approvals disabled and delegates
+to the installed role. The Antigravity bridge and print dispatcher use
+macOS sandbox-exec around an embedded CLI, including child commands.
+Set BOSCO_AGY_MODEL to select an installed model for these CLI calls.
+The CLI session directory (~/.gemini/antigravity-cli), private temporary
+storage and terminal devices remain writable. Keep projects outside those
+locations. Nested Seatbelt profiles cannot be applied, so only writable
+roles use agy's own --sandbox. Unsupported hosts block agy review.
+These controls cover local file writes by the launched processes. They
+do not isolate network services, external tools or unrelated processes.
+Native delegation alone has no equivalent qualification.
