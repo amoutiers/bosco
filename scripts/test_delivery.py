@@ -239,6 +239,37 @@ if request["scope"]["stage"] == "delivery": rows.pop()""")
         self.assertIn("UNRESOLVED", result["reason"])
         self.assertEqual(result, self.advance())
 
+    def test_interrupted_then_corrected(self):
+        result = self.start()
+        self.assertEqual(self.advance()["pending"], result["job"])
+        for step in self.steps:
+            result = self.complete(result["job"], fail=True)
+        for step in self.steps:
+            result = self.complete(result["job"])
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["rounds"], 1)
+
+    def test_deletion_and_rename_check_original_path(self):
+        for rename in (False, True):
+            with self.subTest(rename=rename):
+                if rename:
+                    self.setUp()
+                self.write("mod/client.md", "owned by client")
+                self.git("add", ".")
+                self.git("commit", "-qm", "seed sibling")
+                job = self.start()["job"]
+                work = Path(job["worktree"])
+                paths = ["mod/client.md"]
+                if rename:
+                    paths.append("mod/domain.md")
+                    self.git("mv", *paths, root=work)
+                else:
+                    self.git("rm", *paths, root=work)
+                self.git("commit", "-qm", "remove sibling", root=work)
+                result = self.reply(job, status="done", checks_run=["generate"],
+                                    commit=delivery.head(work), changed_files=paths)
+                self.assertIn("Outside role grant", result["reason"])
+
     def test_pass_is_terminal(self):
         result = self.start()
         for step in self.steps:
