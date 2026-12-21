@@ -704,5 +704,27 @@ done_when:  ["Tests pass."]
             self.assertEqual(out_edit_ok, {})
 
 
+class ReadOnlyValidation(unittest.TestCase):
+    def test_prepared_inputs_require_no_writes_and_fail_closed(self):
+        import os
+        from unittest.mock import patch
+        import validate_specs as v
+        import test_scope
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            policy = repo / "project.policy.cue"
+            policy.write_text(test_scope.POLICY)
+            with tempfile.TemporaryDirectory() as temp:
+                v.prepare_review(repo, Path(temp))
+                with patch.dict(os.environ, BOSCO_CUE_INPUTS=temp), patch.object(
+                        tempfile, "TemporaryDirectory", side_effect=PermissionError):
+                    self.assertFalse(v.validate_report([repo], repo)["failures"])
+                    policy.write_text(test_scope.POLICY + "\nextra:true")
+                    self.assertTrue(v.validate_report([repo], repo)["failures"])
+                    policy.write_text(test_scope.POLICY)
+                    next(Path(temp).rglob("check.cue")).write_text("")
+                    self.assertTrue(v.validate_report([repo], repo)["failures"])
+
+
 if __name__ == "__main__":
     unittest.main()

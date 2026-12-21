@@ -8,6 +8,7 @@ import os
 import tempfile
 
 import delivery
+from validate_specs import prepare_review
 
 
 # The CLI must maintain its session, but neither the project nor sibling
@@ -47,9 +48,12 @@ def review(job, tool):
         raise ValueError("Unknown reviewer")
     prompt = (f"Delegate only to the installed {job['role']} role. Relay its JSON object verbatim. "
               "Perform no other work. Assigned task follows. " + instructions(job))
-    proc = subprocess.run(["codex", "exec", "--sandbox", "read-only", "--subagents",
-                           "-c", 'approval_policy="never"', "--json", prompt], cwd=job["worktree"],
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        prepare_review(Path(job["worktree"]).resolve(), Path(tmp))
+        proc = subprocess.run(["codex", "exec", "--sandbox", "read-only", "--subagents",
+                               "-c", 'approval_policy="never"', "--json", prompt], cwd=job["worktree"],
+                              env=dict(os.environ, BOSCO_CUE_INPUTS=tmp),
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
     proc.check_returncode()
     events = [json.loads(line) for line in proc.stdout.splitlines()]
     items = [e["item"] for e in events if e["type"] == "item.completed"]
