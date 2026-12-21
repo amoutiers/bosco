@@ -36,6 +36,7 @@ import (
 }
 
 #ProjectBinding: {
+    acceptance?: [#SafeString]: {applicable:true} | {applicable:false, reason:#SafeText}
 	unmanaged_globs?: [...#SafeString]
 	contention_files?: [...#SafeString]
 	contract_freeze?: {
@@ -79,7 +80,8 @@ import (
 	rationale: #SafeText
 }
 
-#Verification: #SafeString | {
+#Verification: #Reference | ([...#Reference] & list.MinItems(1) & list.UniqueItems)
+#Reference: #SafeString | {
     kind: "file" | "test" | "suite" | "visual" | "manual" | "native"
     target: #SafeString
     file?: #SafeString

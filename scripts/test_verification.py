@@ -29,8 +29,8 @@ class Verification(unittest.TestCase):
             *((dict(outcome=o), o) for o in ("FAIL", "SKIPPED", "BLOCKED", "NOT_RUN", "DISABLED")),
         ]:
             with self.subTest(state=state):
-                self.write("checks.json", json.dumps([dict(result, **change)]))
-                data = self.check_cli("mod", "--qualify", "--evidence", "checks.json", "--revision", "abc",
+                runner(self.root, "rows = []" if "ref" in change else f"rows[0].update({change!r})")
+                data = self.check_cli("mod", "--qualify", "--runner", str(self.root / ".git/runner"), "--revision", "abc",
                                       ok=state == "PASS")
                 self.assertEqual([x["state"] for x in data["verification"]], [state, state])
         self.write("checks.json", json.dumps([result, result]))
@@ -53,6 +53,43 @@ class Verification(unittest.TestCase):
         rev = git("rev-parse", "HEAD")
         self.write(".git/checks.json", json.dumps([dict(ref=dict(kind="file", target="missing.py"),
                                                        resolved=True, revision=rev, outcome="PASS")]))
-        self.check_cli("mod", "--qualify", "--evidence", ".git/checks.json", ok=True)
+        self.check_cli("mod", "--qualify", "--evidence", ".git/checks.json")
+        self.check_cli("mod", "--qualify", "--runner", str(runner(self.root)), ok=True)
         self.write("missing.py", "# changed")
-        self.check_cli("mod", "--qualify", "--evidence", ".git/checks.json", "--revision", rev)
+        self.check_cli("mod", "--qualify", "--runner", str(runner(self.root)), "--revision", rev)
+
+    def test_multiple_refs_and_trust(self):
+        self.write("mod/a.feature.cue", test_scope.FEATURE.replace('"missing.py"', '["front","back"]'))
+        self.write("mod/a.domain.cue", test_scope.DOMAIN.replace('"core_test"', '["front","back"]'))
+        self.write("mod/src/core.py")
+        self.write(".agents/bosco.policy.cue", test_scope.POLICY + '''
+binding: acceptance: {
+ architecture: {applicable:true}
+ native: {applicable:true}
+ visual: {applicable:false, reason:"No rendering"}
+}
+''')
+        args = ["mod", "--qualify", "--revision", "abc", "--runner", str(self.root / ".git/runner")]
+        for edit in ["", "rows.pop(0)", "rows.pop(1)", "rows.pop()", "rows.append(rows[0])",
+                     "rows[0]['producer']='other'", "rows[0]['scope']=[]", "rows[0]['output']=''",
+                     "rows[0]['revision']='old'",
+                     *[f"rows[0]['outcome']='{v}'" for v in ("SKIPPED","FAIL","BLOCKED","DISABLED","NOT_RUN")]]:
+            with self.subTest(edit=edit):
+                runner(self.root, edit)
+                report = self.check_cli(*args, ok=not edit)
+                self.assertEqual(len(report["verification"]), 6)
+                if edit.startswith("rows.pop(") and edit != "rows.pop()":
+                    self.assertIn("PARTIAL", [v["coverage"] for v in report["verification"]])
+
+
+def runner(root, edit=""):
+    """Synthetic trusted producer for protocol tests only."""
+    script = root / ".git/runner"
+    script.write_text("""#!/usr/bin/env python3
+import json, sys
+request = json.load(sys.stdin)
+rows = [dict(ref=ref, revision=request["revision"], scope=request["scope"], producer=request["producer"],
+             resolved=True, outcome="PASS", output="fixture log") for ref in request["checks"]]
+""" + edit + "\nprint(json.dumps(rows))\n")
+    script.chmod(0o755)
+    return script

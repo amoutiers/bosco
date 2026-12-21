@@ -102,7 +102,7 @@ an unmanaged repository gives no coverage guarantee.
 
 ## 6. Verification protocol
 
-Scenario and invariant `verified_by` accept a string or a single object.
+Scenario and invariant `verified_by` accept a string, an object or a nonempty array. Every entry is mandatory.
 Use `{kind:"test", target:"suite::case", file:"tests/core.py"}`.
 Kinds are `file`, `test`, `suite`, `visual`, `manual` and `native`. Paths
 are relative to the project root. A file reference names its path in
@@ -128,11 +128,26 @@ producer and never executes commands in a spec or evidence file.
 * Basic validation reports declarations and existing file targets.
 * `--require-verified-by` requires resolution. Supply `--evidence results.json`
   for named checks. Use `NOT_RUN` for discovery without execution.
-* `--qualify --evidence results.json` requires strict delivery coverage,
-  a nonempty check set and current PASS for every selected SC and INV.
-  Git projects require a clean tree and the full HEAD hash. Supply
-  `--revision snapshot-42` for immutable exports without Git. Stale evidence
-  retains its original outcome in JSON. Re-run after any revision change.
+* Legacy arrays support discovery only. For qualification, choose a trusted
+  executable outside worker control with `--runner /absolute/path` or
+  `BOSCO_RUNNER`. Delivery pins its SHA-256 at approval. Protect its dependencies
+  and receipts too. Never execute arbitrary strings received from a spec.
+  Map known references to project checks or independently authenticated local
+  results. Reject unknown checks. A dishonest runner can fabricate results.
+* Run `--qualify --role domain` with one role option per implementation role
+  and the same ordered directories as delivery. Use a clean Git HEAD or pass
+  `--revision` for immutable exports. The executable receives JSON on stdin
+  with `revision`, `producer` (executable digest), `scope` (paths, specs, roles,
+  stage) and `checks` (distinct normalized references). Exit zero and print
+  the array above with the exact producer and scope on each row plus nonempty
+  `output` containing the actual log or receipt. Preserve the JSON report.
+  Every row must resolve and pass on that revision.
+* Static, verifier and selected role commands are suite targets. Required UI
+  checks use kind visual and target the UI id. Declare independent gates in
+  `binding.acceptance`, e.g. `architecture:{applicable:true}` and
+  `native:{applicable:false, reason:"No device interface"}`. Each declared
+  gate needs an explicit decision. Targets use the gate name and suite kind
+  except native and visual which use their own kind.
 
 ## 7. Delivery protocol
 
@@ -173,10 +188,13 @@ Inspect the response even on exit 1.
   `bosco/` until acceptance. Remove detached worktrees with Git only after
   confirming their changes are integrated and retention is authorized.
 
-The coordinator trusts agent receipts and harness isolation. It checks Git
-revisions, file lists, integration, generated file existence and structural
-validation. It cannot sandbox a shell tool or independently attest external
-test results. Full qualification separately requires the evidence protocol.
+Set BOSCO_RUNNER before preparation and keep it through delivery. Declare
+disjoint repository-relative role paths. A star stays within a segment and
+a double-star segment spans zero or more segments. Shared paths are lead-only.
+Use `{feature_dir}` for the first approved directory. Commit all typed specs
+before approval. Start a new run for intent changes. Git checks detect edits
+afterwards. Use read-only roles only on a harness that prevents writes both
+inside and outside the project. The coordinator cannot enforce OS isolation.
 
 ## 8. Lifecycle and migration
 

@@ -585,8 +585,8 @@ def _scope(root, targets):
                 continue
             for item in items:
                 ref = item.get("verified_by") if isinstance(item, dict) else None
-                file = verification.test_file(root, ref)
-                if file and any(file.is_relative_to(t) for t in targets):
+                files = [verification.test_file(root, r) for r in (ref if isinstance(ref, list) else [ref])]
+                if any(file and file.is_relative_to(t) for file in files for t in targets):
                     selected.add(spec)
     for file, claims in owners.items():
         if any(file.is_relative_to(t) for t in targets):
@@ -631,7 +631,7 @@ def _error_code(message):
 
 
 def validate_report(targets, repo_root=None, strict=False, require_verified_by=False,
-                    check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False):
+                    check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False, runner=None, roles=()):
     failures = {}
     report = dict(verification=[], revision=None, checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
     valid = []
@@ -656,6 +656,21 @@ def validate_report(targets, repo_root=None, strict=False, require_verified_by=F
                 failures.setdefault(str(root), []).append(f"Verification evidence: {exc}")
             _validate_project(report, root, valid, strict or qualify, require_verified_by or qualify,
                               check_unowned or qualify, stage, checks, qualify)
+            if qualify and report["revision"] and not failures:
+                try:
+                    if evidence:
+                        raise ValueError("Legacy --evidence is discovery only")
+                    binding = load_project_binding(root)
+                    paths = [p.relative_to(root).as_posix() for p in valid]
+                    report["scope"] = dict(paths=paths, specs=report["specs"], roles=sorted(set(roles)), stage=stage)
+                    report["acceptance"] = binding.get("acceptance", {})
+                    for ref in verification.project_checks(binding, roles, paths[0]):
+                        report["verification"].append(dict(spec=".agents/bosco.policy.cue",
+                            id=ref["target"], ref=ref, state="DECLARED"))
+                    if not failures:
+                        verification.execute(root, report, runner)
+                except (ValueError, TypeError, OSError, KeyError) as exc:
+                    failures.setdefault(str(root), []).append(f"Verification evidence: {exc}")
             if qualify and not report["verification"]:
                 failures.setdefault(str(root), []).append("Verification requires at least one check.")
     report["diagnostics"] = [
@@ -707,6 +722,9 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
                 ))
             errors.extend(verification.inspect_checks(root, spec, data, checks, report["revision"],
                                                       require_verified_by, qualify, report["verification"]))
+            if data.get("visual_verification", {}).get("required"):
+                report["verification"].append(dict(spec=spec.relative_to(root).as_posix(), id="visual",
+                    ref=dict(kind="visual", target=data["id"]), state="DECLARED"))
             files, _ = _resolve_owned_files(spec.parent, data.get("owns", []))
             if strict and stage != "brief":
                 for ref in data.get("generated_artifacts", []):
@@ -797,6 +815,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Require verified_by on every feature scenario.",
     )
     parser.add_argument("--evidence", type=Path, help="Project JSON inventory and execution results.")
+    parser.add_argument("--runner", help="Absolute path of a trusted local check producer.")
+    parser.add_argument("--role", action="append", default=[], help="Applicable implementation role.")
     parser.add_argument("--revision", help="Expected HEAD or immutable source snapshot ID.")
     parser.add_argument("--qualify", action="store_true", help="Require strict coverage and current PASS results.")
     parser.add_argument("--stage", choices=["brief", "freeze", "delivery"], default="delivery")
@@ -811,7 +831,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.qualify and args.stage != "delivery":
         parser.error("--qualify requires --stage delivery")
     report = validate_report(targets, args.repo_root, args.strict, args.require_verified_by,
-                             args.check_unowned, args.stage, args.evidence, args.revision, args.qualify)
+                             args.check_unowned, args.stage, args.evidence, args.revision, args.qualify, args.runner, args.role)
     failures = report["failures"]
     checked = report["checked"]
     if args.json:
