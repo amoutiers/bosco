@@ -94,3 +94,14 @@ class Decisions(unittest.TestCase):
                                           capabilities=["a"],exclude=True)])
         with self.assertRaises(ValueError):
             d.decide(d.select([ref("time")], []), [])
+
+    # A check may be named in several capabilities but never counted twice per request.
+    def test_explicit_demotion_and_malformed_regression(self):
+        import decisions
+        for item in ({"purpose":"diagnostic","capabilities":[]},
+                     {"purpose":"regression","capabilities":["p"],"baseline":"1"*64,"comparator":"2"*64}):
+            with self.assertRaises(ValueError):
+                decisions.select([ref("original")],[dict(ref=ref("original"),**item)])
+        with self.assertRaises(ValueError):
+            decisions.select([ref("original")],[dict(ref=ref("new"),purpose="mandatory",
+                                                       capabilities=["shared","shared"])])

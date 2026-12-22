@@ -92,7 +92,7 @@ def publish(folder, request, rows, links, commands):
     return wrapper
 
 
-def verify(folder, request, raw):
+def verify(folder, request, raw, metadata=None):
     require(len(raw) <= META)
     result = decode(raw)
     require(isinstance(result, dict) and set(result) == {"version","request","rows","manifest","sha256"})
@@ -142,4 +142,6 @@ def verify(folder, request, raw):
             require(a["path"] == path and (row["outcome"] != "PASS" or a["exit"] in (None, 0)))
             used.add(path.casefold())
     require(used == set(files))
+    if metadata is not None:
+        metadata.update(manifest)
     return rows

@@ -112,6 +112,11 @@ def prepare(root, args, revision):
         if options["id"] != args["run_id"]:
             raise ValueError("Wrong delivery ID")
         plan["qualification_v2"] = options
+        contracts = [dict(kind="contract",target=key) for key in report["surfaces"]]
+        rules = binding.get("qualification_v2",[]) + options["rules"]
+        plan["frozen_checks"] = dict(
+            delivery=protocol.ordered(plan["required"] + contracts,rules),
+            freeze=protocol.ordered(contracts,[]) if contracts else [])
     return dict(plan=plan, scope=digest(plan), head=revision, history=[], round=0)
 
 
@@ -156,6 +161,10 @@ def qualify(root, plan, revision, stage="delivery", attempt=None):
     runner = os.environ.get("BOSCO_RUNNER")
     if not runner or verification.producer(runner) != plan["producer"]:
         return {"failures": ["Missing or changed trusted runner. Reopen approval."]}
+    if "qualification_v2" in plan:
+        if not attempt:
+            return {"failures": ["Missing approved attempt"]}
+        attempt = dict(attempt, checks=plan["frozen_checks"][stage])
     return validate_report([root / d for d in plan["dirs"]], root, qualify=True,
                            revision=revision, stage=stage, roles=plan["roles"], runner=runner,
                            v2=plan.get("qualification_v2"), attempt=attempt)
@@ -255,6 +264,8 @@ def transition(root, args):
     directory = gitdir / ("bosco-v2" if v2 else "bosco")
     if v2 and (gitdir/"bosco"/(run+".json")).exists():
         raise ValueError("Legacy delivery ID")
+    if not v2 and (gitdir/"bosco-v2"/(run+".json")).exists():
+        raise ValueError("Version 2 delivery requires explicit version 2 caller")
     directory.mkdir(exist_ok=True)
     with (directory / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -270,6 +281,8 @@ def transition(root, args):
         for key in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only"):
             if key in args and args[key] != state["input"].get(key):
                 raise ValueError("Changed scope. Prepare a new run for approval.")
+        if v2:
+            protocol.recheck(root, state)
         if "result" in state:
             if state["result"]["status"] == "PASS" and head(root) != state["head"]:
                 raise ValueError("Verified revision changed. Reopen approval.")
@@ -290,6 +303,10 @@ def transition(root, args):
                 state["round"] += 1
             elif status in FINAL:
                 state["result"] = dict(status=status, revision=state["head"], rounds=state["round"])
+                if v2:
+                    evidence = state.get("qualification",state.get("freeze",{}))
+                    state["result"].update(decision=evidence.get("decision","BLOCKED"),
+                        capabilities=evidence.get("capabilities",{}),reasons=evidence.get("reasons",[]))
                 if "reason" in state:
                     state["result"]["reason"] = state["reason"]
             save(path, state)

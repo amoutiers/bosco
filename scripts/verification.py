@@ -170,3 +170,9 @@ def execute(root, report, runner):
         passed = sum(v["state"] == "PASS" for v in group)
         for v in group:
             v["coverage"] = "COMPLETE" if passed == len(group) else "PARTIAL" if passed else "NONE"
+
+
+def verified_execution(root, report, runner, approval, binding, attempt=None):
+    """Separate from discovery and legacy execution. No fallback on protocol errors."""
+    import protocol
+    protocol.execute(root, report, runner, approval, binding, attempt)

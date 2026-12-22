@@ -308,3 +308,20 @@ satisfy this protocol. Unversioned operation keeps its original semantics.
   reconcile an interrupted attempt using the same immutable request.
   Diagnostics cannot cancel another failure. A passing regression proves
   reproduction of the approved baseline under its pinned comparator.
+
+Before approval use `protocol.runtime_inputs()` from the reviewed checkout
+to collect the required Python, CUE, Bosco script, schema and plugin
+digests. Extend that map with trusted helper, input and tool paths, including
+the baseline and comparator files of every regression check. Review the
+map independently and retain it outside the worker tree. Record only
+nonsensitive effective environment names and values in `parameters`.
+The caller compares them and all declared digests before and after each
+attempt and on delivery resume. Scripts selected by a runner must be
+trusted independently, including indirect imports. A digest alone does
+not isolate an untrusted process.
+
+Inspect `decision`, `capabilities` and `reasons` separately. A delivery
+can be BLOCKED because a capability measured FAIL. Missing approval,
+invalid evidence or a changed environment must never be treated as an
+executed failure of the product. A diagnostic breach remains visible
+even when all mandatory obligations pass.

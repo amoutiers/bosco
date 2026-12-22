@@ -746,11 +746,16 @@ def validate_report(targets, repo_root=None, strict=False, require_verified_by=F
                         if v2 is None:
                             verification.execute(root, report, runner)
                         else:
-                            protocol.execute(root, report, runner, v2, binding, attempt)
+                            verification.verified_execution(root, report, runner, v2, binding, attempt)
                 except (ValueError, TypeError, OSError, KeyError) as exc:
-                    failures.setdefault(str(root), []).append(f"Verification evidence: {exc}")
+                    if v2 is None:
+                        failures.setdefault(str(root), []).append(f"Verification evidence: {exc}")
+                    else:
+                        protocol.invalid(report, root, stage, exc)
             if qualify and not report["verification"]:
                 failures.setdefault(str(root), []).append("Verification requires at least one check.")
+    if v2 is not None and failures and "decision" not in report:
+        protocol.invalid(report, root if valid else Path("."), stage, ValueError("unavailable_inputs"))
     report["diagnostics"] = [
         dict(path=path, code=_error_code(msg), message=msg)
         for path, messages in failures.items() for msg in messages
@@ -934,6 +939,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(report, indent=2))
     else:
+        for reason in report.get("reasons", []):
+            print(reason["stage"], reason["code"], reason.get("ref", {}).get("target",""))
         if not failures:
             print(f"OK: {checked} CUE spec(s) validated.")
         else:
