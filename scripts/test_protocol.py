@@ -227,3 +227,20 @@ sys.stdout.buffer.write(publish(folder,req,rows,[["checks.log"] for _ in rows],{
                 token="a"*24,approval=delivery.digest(plan),round=0))
             self.assertTrue(result["failures"])
             self.assertFalse((self.base/("run.delivery."+"a"*24)).exists())
+
+    def test_corrupt_manifest_blocks_both_paths(self):
+        self.runner.write_text(self.runner.read_text()+'\n(folder/"manifest.json").write_text("{}")\n')
+        report=self.cli_with_new_pin()
+        self.assertEqual(report["decision"],"BLOCKED")
+        self.assertEqual(report["reasons"][0]["code"],"invalid_evidence")
+        with patch.dict(os.environ,BOSCO_RUNNER=str(self.runner)):
+            def step(**kw):
+                return delivery.advance(self.root,dict(run_id="delivery",
+                    qualification_v2=self.config|dict(id="delivery"),**kw))
+            start=step(feature_dir="total",roles=[],verify_only=True,goal="Rejected fixture")
+            job=step(approval=start["scope"])["job"]
+            result=step(token=job["token"],reply=dict(verdict="PASS",blocking_findings=[],
+                revision=job["revision"],checks_run=["bosco-validate --strict --check-unowned",
+                                                      "python3 -B acceptance.py"]))
+            self.assertEqual(result["status"],"BLOCKED")
+            self.assertEqual(result["reasons"][0]["code"],"invalid_evidence")
