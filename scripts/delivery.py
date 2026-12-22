@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import verification
+import protocol
 from pathlib import Path
 import re
 import secrets
@@ -105,6 +106,12 @@ def prepare(root, args, revision):
             commands[i] = command.replace("{feature_dir}", dirs[0])
             if unresolved(commands[i]):
                 raise ValueError(f"Unresolved command: {command}")
+    if "qualification_v2" in args:
+        options = args["qualification_v2"]
+        protocol.prepare(root, options, os.environ.get("BOSCO_RUNNER"))
+        if options["id"] != args["run_id"]:
+            raise ValueError("Wrong delivery ID")
+        plan["qualification_v2"] = options
     return dict(plan=plan, scope=digest(plan), head=revision, history=[], round=0)
 
 
@@ -145,12 +152,13 @@ def request(root, directory, state, step):
                 prompt=instructions + "\n" + json.dumps(context))
 
 
-def qualify(root, plan, revision, stage="delivery"):
+def qualify(root, plan, revision, stage="delivery", attempt=None):
     runner = os.environ.get("BOSCO_RUNNER")
     if not runner or verification.producer(runner) != plan["producer"]:
         return {"failures": ["Missing or changed trusted runner. Reopen approval."]}
     return validate_report([root / d for d in plan["dirs"]], root, qualify=True,
-                           revision=revision, stage=stage, roles=plan["roles"], runner=runner)
+                           revision=revision, stage=stage, roles=plan["roles"], runner=runner,
+                           v2=plan.get("qualification_v2"), attempt=attempt)
 
 
 def check_reply(root, state, job, reply):
@@ -158,6 +166,8 @@ def check_reply(root, state, job, reply):
         raise ValueError("Invalid agent reply")
     step = job["step"]
     plan = state["plan"]
+    attempt = dict(token=job["token"], approval=state["scope"], round=state["round"],
+                   resume=job.get("started", False))
     verdict = reply.get("verdict", reply.get("status"))
     if verdict in ("BLOCKED", "NOT_RUN", "blocked"):
         return verdict.upper()
@@ -177,7 +187,7 @@ def check_reply(root, state, job, reply):
         if (verdict != "PASS" or reply.get("blocking_findings") != []
                 or not set(required).issubset(checks)):
             return "BLOCKED"
-        report = qualify(root, plan, state["head"])
+        report = qualify(root, plan, state["head"], attempt=attempt)
         state["qualification"] = report
         if report["failures"]:
             state["reason"] = str(report["failures"])
@@ -226,7 +236,7 @@ def check_reply(root, state, job, reply):
                                 for f in contract.get("generated_artifacts", [])):
                     raise ValueError("Contract generation failed")
             if plan["contracts"]:
-                report = qualify(root, plan, commit, "freeze")
+                report = qualify(root, plan, commit, "freeze", attempt)
                 state["freeze"] = report
                 if report["failures"]:
                     state["reason"] = str(report["failures"])
@@ -240,7 +250,11 @@ def transition(root, args):
     run = args["run_id"]
     if not re.fullmatch("[a-zA-Z0-9_-]+", run):
         raise ValueError("Invalid run ID")
-    directory = Path(git(root, "rev-parse", "--absolute-git-dir")) / "bosco"
+    gitdir = Path(git(root, "rev-parse", "--absolute-git-dir"))
+    v2 = "qualification_v2" in args
+    directory = gitdir / ("bosco-v2" if v2 else "bosco")
+    if v2 and (gitdir/"bosco"/(run+".json")).exists():
+        raise ValueError("Legacy delivery ID")
     directory.mkdir(exist_ok=True)
     with (directory / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -251,6 +265,8 @@ def transition(root, args):
             save(path, state)
         state = json.loads(path.read_text())
         plan = state["plan"]
+        if v2 and (plan.get("qualification_v2") != args["qualification_v2"] or digest(plan) != state["scope"]):
+            raise ValueError("Changed v2 approval")
         for key in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only"):
             if key in args and args[key] != state["input"].get(key):
                 raise ValueError("Changed scope. Prepare a new run for approval.")
@@ -263,6 +279,9 @@ def transition(root, args):
             if job["token"] != args.get("token") or "reply" not in args:
                 return dict(status="BLOCKED", reason="Reconcile pending job before resuming", pending=job)
             reply = args["reply"]
+            if v2 and not job.get("started"):
+                state["pending"] = {**job, "started": True}
+                save(path, state)
             status = check_reply(root, state, job, reply)
             state["history"].append(dict(step=job["step"], round=state["round"], reply=reply,
                                          worktree=job["worktree"], status=status))

@@ -267,3 +267,44 @@ or max_nesting_depth. An explicit limit overrides ignores and defaults for
 that metric only. Generated artifacts without ordinary ownership keep their
 historical exemption for unspecified metrics. Overlapping scopes conflict
 regardless of order. Unmatched files retain the global policy.
+
+### Opt-in qualification receipts, protocol 2
+
+Use `--qualify --qualification-v2 /absolute/approval.json --runner /absolute/runner`
+for a standalone run. Delivery takes the same object as `qualification_v2`
+on every transition, with `id` equal to `run_id`. Keep the caller, runner
+and private evidence root outside workers' control. Legacy arrays cannot
+satisfy this protocol. Unversioned operation keeps its original semantics.
+
+- Use canonical UTF-8 JSON with Python `json.dumps` sorted keys,
+  `ensure_ascii=False`, `allow_nan=False`, separators comma and colon,
+  no BOM, whitespace or trailing newline. Reject duplicate keys. The
+  shared vector `{"a":true,"é":1}` has bytes `7b2261223a747275652c22c3a9223a317d`.
+  Digests are lowercase SHA-256 over exact bytes.
+- The [caller](../scripts/protocol.py) takes exactly `version` (integer 2),
+  `id` (1 to 96 ASCII letters, digits, hyphens or underscores), `root`
+  (existing canonical absolute private directory outside the checkout),
+  `producer` and `policy` digests, `dependencies` (absolute file to digest),
+  `parameters` (effective environment), and `rules` (ordered additional
+  [qualification checks](../schemas/specs.cue)). The approved policy may
+  also define `binding.qualification_v2`. Original obligations stay mandatory.
+  Only explicit inapplicable acceptance entries with reasons are excluded.
+- Stdin contains the reserved request. The runner explicitly checks the
+  version, revision, scope, identity and requested checks. Each check has
+  exactly one result, in request order. Use the [receipt helper](../scripts/receipts.py)
+  to publish the final wrapper and return identical bytes on stdout.
+  The request digest binds the full identity including the stage. Results
+  carry only `ref`, `resolved`, `outcome`, `reason` and `discrepancies`
+  (a list of code strings, empty outside a failing contract).
+- The manifest binds the request digest, dependency map, results, per-row
+  artifact path lists and artifact records. Record each log's literal argv
+  and exit. Use data records for structured observations. Include no
+  credentials. The caller checks exact bytes, scope and all outcomes.
+  Each nonempty file is limited to 256 MiB, total 512 MiB, metadata 8 MiB.
+  Reject links, repeated paths and unattached artifacts. Do not execute
+  a command named by a receipt. A trusted runner owns the interpretation
+  of project data. Rejected evidence carries no verified coverage.
+- Use separate IDs and roots when rolling back. Only delivery may
+  reconcile an interrupted attempt using the same immutable request.
+  Diagnostics cannot cancel another failure. A passing regression proves
+  reproduction of the approved baseline under its pinned comparator.

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import verification
+import protocol
 import impact
 
 SPEC_TYPES = ("policy", "feature", "domain", "contract", "data", "ui", "ops")
@@ -698,7 +699,7 @@ def _error_code(message):
 
 
 def validate_report(targets, repo_root=None, strict=False, require_verified_by=False,
-                    check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False, runner=None, roles=(), base=None):
+                    check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False, runner=None, roles=(), base=None, v2=None, attempt=None):
     failures = {}
     report = dict(base=base, surfaces={}, verification=[], revision=None, checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
     valid = []
@@ -742,7 +743,10 @@ def validate_report(targets, repo_root=None, strict=False, require_verified_by=F
                         report["verification"].append(dict(spec=".agents/bosco.policy.cue",
                             id=ref["target"], ref=ref, state="DECLARED"))
                     if not failures:
-                        verification.execute(root, report, runner)
+                        if v2 is None:
+                            verification.execute(root, report, runner)
+                        else:
+                            protocol.execute(root, report, runner, v2, binding, attempt)
                 except (ValueError, TypeError, OSError, KeyError) as exc:
                     failures.setdefault(str(root), []).append(f"Verification evidence: {exc}")
             if qualify and not report["verification"]:
@@ -899,6 +903,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--evidence", type=Path, help="Project JSON inventory and execution results.")
     parser.add_argument("--base", help="Compute affected specs from this Git revision to the working tree.")
+    parser.add_argument("--qualification-v2", type=Path, help="Explicit canonical caller approval file.")
     parser.add_argument("--runner", help="Absolute path of a trusted local check producer.")
     parser.add_argument("--role", action="append", default=[], help="Applicable implementation role.")
     parser.add_argument("--revision", help="Expected HEAD or immutable source snapshot ID.")
@@ -916,8 +921,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--base requires a whole-project comparison without --qualify")
     if args.qualify and args.stage == "brief":
         parser.error("--qualify requires --stage delivery or freeze")
+    if args.qualification_v2 and not args.qualify:
+        parser.error("--qualification-v2 requires --qualify")
+    try:
+        v2 = protocol.config(args.qualification_v2)
+    except (ValueError, TypeError, OSError):
+        parser.error("invalid v2 approval")
     report = validate_report(targets, args.repo_root, args.strict, args.require_verified_by,
-                             args.check_unowned, args.stage, args.evidence, args.revision, args.qualify, args.runner, args.role, args.base)
+                             args.check_unowned, args.stage, args.evidence, args.revision, args.qualify, args.runner, args.role, args.base, v2)
     failures = report["failures"]
     checked = report["checked"]
     if args.json:

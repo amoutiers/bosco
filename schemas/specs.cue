@@ -44,7 +44,18 @@ import (
 	budget_ignore_globs?: [...#SafeString]
 }
 
+#QualificationCheck: {
+    ref: {kind: "file" | "test" | "suite" | "native" | "manual" | "contract" | "visual", target: #SafeString, file?: #SafeString}
+    purpose: "mandatory" | "regression" | "diagnostic"
+    capabilities: [...#KebabId] & list.UniqueItems
+    if purpose == "regression" {
+        baseline: =~"^[a-f0-9]{64}$"
+        comparator: =~"^[a-f0-9]{64}$"
+    }
+}
+
 #ProjectBinding: {
+    qualification_v2?: [...#QualificationCheck]
     acceptance?: [#SafeString]: {applicable:true} | {applicable:false, reason:#SafeText}
 	unmanaged_globs?: [...#SafeString]
 	contention_files?: [...#SafeString]
