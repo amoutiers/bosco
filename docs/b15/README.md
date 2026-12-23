@@ -1,6 +1,8 @@
 # B15 · Document coverage pilot
 
-Decision on [B14](../spec-model-study.md) at Bosco `22fb832`. Retain
+See [B15 bis](bis/README.md) for the later comparison of obligations omitted before approval.
+
+Initial decision on [B14](../spec-model-study.md) at Bosco `22fb832`. Retain
 the operation contract and check the approved case list inside its
 project comparator. Defer a new document variant. The isolated CUE matrix
 caught no additional mutation over explicit mandatory targets when both

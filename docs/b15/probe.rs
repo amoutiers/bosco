@@ -10,6 +10,7 @@ fn reject(result: rusqlite::Result<()>, expected: &str) {
 }
 
 fn main() {
+    let mut readings = String::new();
     let mut names: Vec<_> = std::fs::read_dir("seven/data/models/v1")
         .unwrap()
         .map(|f| f.unwrap().file_name().into_string().unwrap())
@@ -30,6 +31,10 @@ fn main() {
     println!("yaml/seven/publisher/write/declarations");
     for profile in ["four", "six", "seven", "five", "mixed"] {
         let result = genealogy::models::load(&Path::new(profile).canonicalize().unwrap());
+        readings.push_str(&format!(
+            "yaml/{profile}/loader/read/validate {}\n",
+            result.is_ok()
+        ));
         match profile {
             "five" => assert_eq!(result.unwrap_err().rule, "model.fileset"),
             "mixed" => {
@@ -48,10 +53,15 @@ fn main() {
         db.execute_batch(&std::fs::read_to_string(format!("v{}.sql", version.min(3))).unwrap())
             .unwrap();
         db.pragma_update(None, "user_version", version).unwrap();
+        let result = validate_schema(&db);
+        readings.push_str(&format!(
+            "sqlite/v{version}/validator/read/validate {}\n",
+            result.is_ok()
+        ));
         if version == 4 {
-            reject(validate_schema(&db), "unsupported tides schema version");
+            reject(result, "unsupported tides schema version");
         } else {
-            validate_schema(&db).unwrap();
+            result.unwrap();
         }
         println!("sqlite/v{version}/validator/read/validate");
         if version < 3 {
@@ -82,4 +92,5 @@ fn main() {
             println!("sqlite/v3/creator/write/readback");
         }
     }
+    std::fs::write("readings", readings).unwrap();
 }
