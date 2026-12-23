@@ -9,6 +9,14 @@ caught no additional mutation over explicit mandatory targets when both
 were checked against the same approved baseline. A suite rule by itself
 does not run at freeze.
 
+## Native follow-up
+
+The command below now also runs [native.py](native.py) after the original
+experiment. Two disposable document schemas use the same Rust observations
+and the native v2 receipt verifier. Freeze checks five producer cases and
+delivery checks all 14 cases. The new schemas live only in a fixture.
+See the [protocol](../../references/spec-reference.md#document-schemas).
+
 ## Reproduce
 
 From the Bosco checkout with Git history available for both projects,

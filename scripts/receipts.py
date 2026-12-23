@@ -1,6 +1,7 @@
 """Bosco v2. The caller chooses the private directory. No artifact is executable."""
 from contextlib import ExitStack
 from hashlib import sha256
+import documents
 import json
 import os
 from pathlib import Path
@@ -127,8 +128,10 @@ def verify(folder, request, raw, metadata=None):
 
     used = set()
     for ref, row, links in zip(request["checks"], rows, manifest["links"], strict=True):
-        require(isinstance(row, dict) and set(row) == {"ref","resolved","outcome","reason","discrepancies"})
+        fields = {"ref","resolved","outcome","reason","discrepancies"}
+        require(isinstance(row, dict) and set(row) in (fields, fields | {"observations"}))
         require(encode(row["ref"]) == encode(ref) and type(row["resolved"]) is bool)
+        documents.check_row(row, request.get("scope", {}))
         require(row["outcome"] in ("PASS","FAIL","BLOCKED","SKIPPED","DISABLED","NOT_RUN"))
         require(isinstance(row["reason"], str) and re.fullmatch("[a-z][a-z0-9_]{0,63}", row["reason"]))
         require(isinstance(row["discrepancies"], list)

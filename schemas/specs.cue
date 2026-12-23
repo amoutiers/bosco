@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Common reusable definitions across all 7 spec types.
+// Common reusable definitions across all spec types.
 #KebabId:     =~"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 #NonEmpty:    string & !=""
 #Sentence:    string & strings.MinRunes(5)
@@ -87,6 +87,7 @@ import (
 		feature?:  {...}
 		domain?:   {...}
 		contract?: {...}
+		schema?:   {...}
 		data?:     {...}
 		ui?:       {...}
 		ops?:      {...}
@@ -203,6 +204,35 @@ import (
 #ContractErrorCode: {
 	code:    string & strings.MinRunes(2) & #NoTodo
 	meaning: #SafeText
+}
+
+// Versioned document specification (*.schema.cue)
+#DocumentNames: [...#KebabId] & list.MinItems(1) & list.UniqueItems
+#WriteCases: {
+	[=~"^[a-z][a-z0-9_-]*$"]: "accept" | "reject"
+}
+#SchemaSpec: {
+	type:                 "schema"
+	id:                   #KebabId
+	summary:              #Summary & #NoTodo
+	producer:             #KebabId
+	consumers:            #DocumentNames
+	owns?:                [...#SafeString]
+	depends_on?:          [...#SafeString]
+	generated_artifacts?: [...#SafeString]
+	compatibility: {
+		policy:   "versioned"
+		readable: #DocumentNames
+		rejected: [...#KebabId] & list.UniqueItems
+		notes?:   #SafeText
+	}
+	current: #KebabId
+	write_cases: {
+		current:   #WriteCases
+		previous?: #WriteCases
+	}
+	done_when: [...#SafeText] & list.MinItems(1)
+	notes?:    #SafeText
 }
 
 #ContractSpec: {

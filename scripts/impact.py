@@ -4,20 +4,36 @@ from pathlib import Path
 import subprocess
 
 import verification
+import documents
+
+
+def _baseline(root, base, export, include):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root).decode()
+
+    commit = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
+    previous = {}
+    for path in git("ls-tree", "-rz", "--name-only", commit).split("\0")[:-1]:
+        if include(Path(path)):
+            previous[path] = export(git("show", commit + ":" + path))[0] or {}
+    return commit, previous
+
+
+def compare_documents(root, base, current, export):
+    commit, previous = _baseline(root, base, export, lambda p: p.name.endswith(".schema.cue"))
+    documents.compare(previous, {p.relative_to(root).as_posix(): data for p, data in current.items()})
+    return commit
 
 
 def select(root, base, current, export, spec_type):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root).decode()
 
-    commit = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
+    commit, previous = _baseline(root, base, export, spec_type)
     changed = set(git("diff", "--no-renames", "--name-only", "-z", commit, "--").split("\0")[:-1])
     changed.update(git("ls-files", "-z", "--others", "--exclude-standard").split("\0")[:-1])
-    previous = {}
-    for path in git("ls-tree", "-rz", "--name-only", commit).split("\0")[:-1]:
-        if spec_type(Path(path)):
-            previous[path] = export(git("show", commit + ":" + path))[0] or {}
     proposed = {p.relative_to(root).as_posix(): data for p, data in current.items()}
+    documents.compare(previous, proposed)
     reverse = defaultdict(set)
     fallback = set()
 

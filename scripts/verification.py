@@ -1,4 +1,5 @@
 """Consume project-produced check results without executing project commands."""
+import documents
 import json
 import hashlib
 import os
@@ -124,6 +125,13 @@ def project_checks(binding, roles, feature):
     return refs
 
 
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate field in runner output")
+    return result
+
+
 def execute(root, report, runner):
     runner = runner or os.environ.get("BOSCO_RUNNER")
     identity = producer(runner)
@@ -137,7 +145,7 @@ def execute(root, report, runner):
     if proc.returncode:
         raise ValueError(f"Runner exited {proc.returncode}")
     current_revision(root, report["revision"])
-    rows = parse_rows(json.loads(proc.stdout))
+    rows = parse_rows(json.loads(proc.stdout, object_pairs_hook=_unique_fields))
     if rows.keys() - expected.keys():
         raise ValueError("Unexpected check result")
     for key, row in rows.items():
@@ -152,6 +160,7 @@ def execute(root, report, runner):
         if row and row["resolved"] and item["state"] != "UNRESOLVED":
             state = row["outcome"] if row["revision"] == report["revision"] else "STALE"
         if row and item["ref"]["kind"] == "contract":
+            documents.check_row(row, request["scope"])
             discrepancies = row.get("discrepancies")
             if not isinstance(discrepancies, list):
                 raise ValueError(f"Missing contract discrepancies: {item['spec']}")

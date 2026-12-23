@@ -156,7 +156,8 @@ All 7 closed schemas are defined in [schemas/specs.cue](schemas/specs.cue). Deta
 | `*.policy.cue` | `#PolicySpec` | `lead` (user-approved) | Project/module rules, executable `#constraints`, quality budgets, placement |
 | `*.feature.cue` | `#FeatureSpec` | `lead` | Product `problem`/`user_value`, `decisions` (`DEC-XX`), `scenarios` (`SC-XX`), `offline`, `done_when` |
 | `*.domain.cue` | `#DomainSpec` | `domain` | Pure invariants (`INV-XX` + `verified_by`), algorithms, ports, domain errors |
-| `*.contract.cue` | `#ContractSpec` | `lead` + `adapters` | Boundary operations, payloads, error model, compatibility policy |
+| `*.contract.cue` | `#ContractSpec` | `lead` + `adapters` | Boundary operations and compatibility policy |
+| `*.schema.cue` | `#SchemaSpec` | `lead` + `adapters` | [Versioned documents](references/spec-reference.md#document-schemas) and read/write compatibility |
 | `*.data.cue` | `#DataSpec` | `adapters` | Persistence, migrations, integrity, retries, external I/O |
 | `*.ui.cue` | `#UiSpec` | `ui` | Visual states, design system primitives, i18n, accessibility, visual checks |
 | `*.ops.cue` | `#OpsSpec` | `ops` | Batch/ingestion jobs, infra manifests, limits, observability, runbooks |

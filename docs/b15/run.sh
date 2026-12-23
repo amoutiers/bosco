@@ -47,3 +47,4 @@ cue export "$here/profiles.cue" >profiles.json
 PYTHONPATH="$here/../../scripts" python3 -B "$here/compare.py"
 PYTHONPATH="$here/../../scripts" python3 -B "$here/stages.py"
 python3 -B "$here/bis/trial.py"
+PYTHONPATH="$here/../../scripts" python3 -B "$here/native.py"

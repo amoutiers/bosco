@@ -14,6 +14,7 @@ Every `*.<type>.cue` file is validated with `cue vet -c` against Bosco's `schema
 | **Feature** | `*.feature.cue` | `#FeatureSpec` | `lead` |
 | **Domain** | `*.domain.cue` | `#DomainSpec` | `domain` |
 | **Contract** | `*.contract.cue` | `#ContractSpec` | `lead` + `adapters` |
+| **Schema** | `*.schema.cue` | `#SchemaSpec` | `lead` + `adapters` |
 | **Data** | `*.data.cue` | `#DataSpec` | `adapters` |
 | **UI** | `*.ui.cue` | `#UiSpec` | `ui` |
 | **Ops** | `*.ops.cue` | `#OpsSpec` | `ops` |
@@ -66,7 +67,7 @@ import "list"
 
 Use the approved layers including planned specs (every agent uses `model: inherit` or the harness default):
 
-- **`lead`**: Owns `*.feature.cue`, `*.contract.cue`, `*.policy.cue`, and **all shared contention files** (global wiring, registries, lockfiles, generated contracts). Coordinates waves and merges worker branches.
+- **`lead`**: Owns `*.feature.cue`, `*.contract.cue`, `*.schema.cue`, `*.policy.cue`, and **all shared contention files** (global wiring, registries, lockfiles, generated contracts). Coordinates waves and merges worker branches.
 - **`challenger`** *(required for complex plans, read-only)*: Single pre-build adversarial review of `*.feature.cue` + `*.contract.cue` against `*.policy.cue`.
 - **`domain`** *(isolated detached worktree)*: Triggered by `*.domain.cue`. Reads `*.policy.cue`, `*.feature.cue`, `*.domain.cue`.
 - **`adapters`** *(isolated detached worktree)*: Triggered by `*.data.cue` or implementing `*.contract.cue`. Reads `*.policy.cue`, `*.domain.cue`, `*.contract.cue`, `*.data.cue`.
@@ -248,6 +249,66 @@ See [the JSON comparator](../scripts/test_contract.py) for a minimal example
 where filenames identify participants and the entire operations array serves
 as the extracted surface. Projects supply their own extraction and comparison.
 
+### Document schemas
+
+Use `*.schema.cue` for a versioned document format. Describe the loader API
+in `*.contract.cue` and link to the schema via `depends_on`. Reserve the
+`contracts` field for operation contracts.
+
+```cue
+type: "schema"
+id: "station-format"
+summary: "Station catalogue compatibility."
+producer: "creator"
+consumers: ["reader"]
+current: "v3"
+compatibility: {
+    policy: "versioned"
+    readable: ["v1", "v2", "v3"]
+    rejected: ["v4"]
+}
+write_cases: {
+    current: {readback: "accept", malformed: "reject"}
+    previous: upgrade: "reject"
+}
+done_when: ["All profile checks pass."]
+```
+
+Profile and participant names use kebab case. Consumers share the read set.
+Use an empty rejected list if there are no negative read fixtures.
+Declare at least one current write case. The optional previous group
+applies to every other readable profile. Each group maps unique case
+names to expected results. Negative cases exercise real rejection paths.
+The project owns the fixtures, extraction and interpretation of its format.
+
+Inspect `document_cases` in the JSON report. Freeze includes writer cases.
+Delivery repeats these and adds each consumer crossed with each readable
+and rejected profile. The plan records both matrices. The runner receives
+the applicable matrix in `scope.document_cases[ref.target]`. Both types share the `contract` verification kind. Dispatch on
+`scope.contracts[ref.target].type` (`schema` or `contract`) before accessing operations.
+
+For each successful document check, add `observations` to the result row
+beside `discrepancies: []`. Return a map of case IDs to measured
+`accept` or `reject` values. IDs have the form
+`profile/participant/read/validate` or `profile/participant/write/case`.
+For example the v4 read above must produce `"v4/reader/read/validate": "reject"`.
+Use measured outcomes from pinned inputs. Copying expected values cannot
+establish compatibility. A missing, extra or wrong value invalidates a
+claimed PASS, including during v2 receipt replay. Report real mismatches
+as FAIL with discrepancies, unavailable extraction as BLOCKED. Existing
+operation results keep their original shape. See the [Rust observation
+pilot](../docs/b15/native.py) for an isolated example.
+
+Use `--approved-base <commit>` on validation or qualification, or pass
+`approved_base` when creating a delivery plan. Supply the last approved
+project revision from your acceptance store. Bosco resolves it to a commit
+and pins it in the plan. The project-wide comparison rejects missing or
+replaced document schemas, dropped consumers, readable profiles, negative
+fixtures and write expectations. A rejected profile may become readable.
+A changed producer also requires review. The same comparison runs during
+`--base` impact analysis. Without either input Bosco checks the current
+claims alone. It cannot infer an earlier compatibility promise.
+
 ## Change impact
 
 From the repository root run `bosco-validate --base HEAD --check-unowned --json`.
@@ -294,8 +355,9 @@ satisfy this protocol. Unversioned operation keeps its original semantics.
   exactly one result, in request order. Use the [receipt helper](../scripts/receipts.py)
   to publish the final wrapper and return identical bytes on stdout.
   The request digest binds the full identity including the stage. Results
-  carry only `ref`, `resolved`, `outcome`, `reason` and `discrepancies`
-  (a list of code strings, empty outside a failing contract).
+  carry `ref`, `resolved`, `outcome`, `reason` and `discrepancies`
+  (a list of code strings, empty outside a failing contract). Successful
+  [document schemas](#document-schemas) also require `observations`.
 - The manifest binds the request digest, dependency map, results, per-row
   artifact path lists and artifact records. Record each log's literal argv
   and exit. Use data records for structured observations. Include no

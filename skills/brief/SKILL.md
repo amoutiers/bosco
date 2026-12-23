@@ -32,7 +32,8 @@ Read [spec-reference.md](../../references/spec-reference.md) if you need the CUE
      - `offline`: mode and explicit unavailable fallback.
      - `scenarios` (`SC-01`, ...): testable `given` / `when` / `then` acceptance criteria (and `verified_by` targets when known).
      - `done_when`: objective completion criteria.
-   - Author or update `<capability>.contract.cue` when boundary operations, IPC/API payloads, or error codes change.
+   - Author or update `<capability>.contract.cue` when boundary operations, IPC/API payloads or error codes change.
+   - Use `<capability>.schema.cue` for [versioned document formats](../../references/spec-reference.md#document-schemas) and review the derived cases before approval.
    - Author or update `<capability>.ui.cue` when visual states, accessibility, i18n, or catalog stories are affected.
    - Validate with `bosco-validate <feature_dir>` (and automatically via the `PreToolUse` hook on Antigravity and Claude Code). `#NoTodo` and `cue vet -c` guarantee zero `TODO`/`TBD` and compliance with inherited `#constraints`.
 

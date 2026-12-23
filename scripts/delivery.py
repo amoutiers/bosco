@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import verification
+import documents
 import protocol
 from pathlib import Path
 import re
@@ -70,7 +71,7 @@ def prepare(root, args, revision):
     policy, error = export_cue_json(binding_path.read_text())
     if error:
         raise ValueError(error)
-    report = validate_report([root / d for d in dirs], root, stage="brief")
+    report = validate_report([root / d for d in dirs], root, stage="brief", approved_base=args.get("approved_base"))
     if report["failures"] or not any(not p.endswith(".policy.cue") for p in report["specs"]):
         raise ValueError(f"Invalid or missing brief: {report['failures']}")
     binding = policy.get("binding", {})
@@ -90,7 +91,7 @@ def prepare(root, args, revision):
                 if any(intersects(segments(pattern), segments(p), "**") for p in grant.get("paths", [])):
                     raise ValueError(f"Ambiguous grant for {role} and {other}: {pattern}")
         grants[role] = rule
-    contracts = [p for p in report["specs"] if p.endswith(".contract.cue")]
+    contracts = [p for p in report["specs"] if p.endswith((".contract.cue", ".schema.cue"))]
     plan = dict(producer=verification.producer(os.environ.get("BOSCO_RUNNER")),
                 required=[v["ref"] for v in report["verification"]] + verification.project_checks(binding, roles, dirs[0]),
                 acceptance=binding.get("acceptance", {}), grants=grants, goal=args["goal"], dirs=dirs, roles=[r for r in ROLES if r in roles],
@@ -101,6 +102,11 @@ def prepare(root, args, revision):
                 + binding.get("static_analysis_checks", []),
                 generation=binding.get("contract_freeze", {}).get("commands", []),
                 contracts={p: git(root, "rev-parse", f"HEAD:{p}") for p in contracts})
+    if "document_cases" in report:
+        plan["document_cases"] = dict(freeze=documents.matrix(report["surfaces"], "freeze"),
+                                      delivery=report["document_cases"])
+    if "approved_base" in report:
+        plan["approved_base"] = report["approved_base"]
     for commands in [plan["checks"], plan["generation"], *(g.get("checks", []) for g in grants.values())]:
         for i, command in enumerate(commands):
             commands[i] = command.replace("{feature_dir}", dirs[0])
@@ -165,9 +171,12 @@ def qualify(root, plan, revision, stage="delivery", attempt=None):
         if not attempt:
             return {"failures": ["Missing approved attempt"]}
         attempt = dict(attempt, checks=plan["frozen_checks"][stage])
-    return validate_report([root / d for d in plan["dirs"]], root, qualify=True,
+    report = validate_report([root / d for d in plan["dirs"]], root, qualify=True,
                            revision=revision, stage=stage, roles=plan["roles"], runner=runner,
-                           v2=plan.get("qualification_v2"), attempt=attempt)
+                           v2=plan.get("qualification_v2"), attempt=attempt, approved_base=plan.get("approved_base"))
+    if not report["failures"] and report.get("document_cases") != plan.get("document_cases", {}).get(stage):
+        raise ValueError("Changed document obligations. Reopen approval.")
+    return report
 
 
 def check_reply(root, state, job, reply):
@@ -272,13 +281,13 @@ def transition(root, args):
         path = directory / (run + ".json")
         if not path.exists():
             state = prepare(root, args, head(root))
-            state["input"] = {k: args[k] for k in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only") if k in args}
+            state["input"] = {k: args[k] for k in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only", "approved_base") if k in args}
             save(path, state)
         state = json.loads(path.read_text())
         plan = state["plan"]
         if v2 and (plan.get("qualification_v2") != args["qualification_v2"] or digest(plan) != state["scope"]):
             raise ValueError("Changed v2 approval")
-        for key in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only"):
+        for key in ("goal", "roles", "feature_dir", "extra_dirs", "complex", "verify_only", "approved_base"):
             if key in args and args[key] != state["input"].get(key):
                 raise ValueError("Changed scope. Prepare a new run for approval.")
         if v2:

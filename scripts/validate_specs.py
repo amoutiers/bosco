@@ -32,14 +32,16 @@ from typing import Any
 import verification
 import protocol
 import impact
+import documents
 
-SPEC_TYPES = ("policy", "feature", "domain", "contract", "data", "ui", "ops")
+SPEC_TYPES = ("policy", "feature", "domain", "contract", "schema", "data", "ui", "ops")
 SPEC_SUFFIX_RE = re.compile(r"\.(" + "|".join(SPEC_TYPES) + r")\.cue$")
 SCHEMA_DEF_BY_TYPE = {
     "policy": "#PolicySpec",
     "feature": "#FeatureSpec",
     "domain": "#DomainSpec",
     "contract": "#ContractSpec",
+    "schema": "#SchemaSpec",
     "data": "#DataSpec",
     "ui": "#UiSpec",
     "ops": "#OpsSpec",
@@ -478,6 +480,16 @@ def validate_spec_content(
     if exp_err or data is None:
         return [f"CUE export failed: {exp_err}"], None
 
+    if spec_type == "schema":
+        if data.get("type") != "schema":
+            return ["Expected explicit type: schema"], None
+        if data.get("compatibility", {}).get("policy") != "versioned":
+            return ["Document schema requires explicit versioned compatibility"], None
+        try:
+            documents.validate(data)
+        except (ValueError, KeyError) as exc:
+            return [str(exc)], None
+
     # Unique local IDs within lists
     for list_field, key_field in (
         ("rules", "id"),
@@ -651,6 +663,12 @@ def _scope(root, targets, report=None):
     for file, claims in owners.items():
         if any(file.is_relative_to(t) for t in targets):
             selected.update(claims)
+    if report and "approved_base" in report:
+        try:
+            report["approved_base"] = impact.compare_documents(
+                root, report["approved_base"], index, export_cue_json)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.CalledProcessError) as exc:
+            report["failures"][str(root)] = [f"Cannot verify approved document contracts: {exc}"]
     if report and report.get("base"):
         try:
             selected, report["impact"], report["fallback"] = impact.select(
@@ -699,9 +717,11 @@ def _error_code(message):
 
 
 def validate_report(targets, repo_root=None, strict=False, require_verified_by=False,
-                    check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False, runner=None, roles=(), base=None, v2=None, attempt=None):
+                    check_unowned=False, stage="delivery", evidence=None, revision=None, qualify=False, runner=None, roles=(), base=None, v2=None, attempt=None, approved_base=None):
     failures = {}
     report = dict(base=base, surfaces={}, verification=[], revision=None, checked=0, specs=[], covered=[], excluded=[], unowned=[], failures=failures)
+    if approved_base is not None:
+        report["approved_base"] = approved_base
     valid = []
     for path in targets:
         if not path.exists():
@@ -725,6 +745,8 @@ def validate_report(targets, repo_root=None, strict=False, require_verified_by=F
             final = qualify and stage == "delivery"
             _validate_project(report, root, valid, strict or final or bool(base), require_verified_by or final,
                               check_unowned or final, stage, checks, final)
+            if not failures and (matrix := documents.matrix(report["surfaces"], stage)):
+                report["document_cases"] = matrix
             if qualify and report["revision"] and not failures:
                 try:
                     if evidence:
@@ -732,8 +754,12 @@ def validate_report(targets, repo_root=None, strict=False, require_verified_by=F
                     binding = load_project_binding(root)
                     paths = [p.relative_to(root).as_posix() for p in valid]
                     report["scope"] = dict(paths=paths, specs=report["specs"], roles=sorted(set(roles)), stage=stage)
+                    if "approved_base" in report:
+                        report["scope"]["approved_base"] = report["approved_base"]
                     report["acceptance"] = binding.get("acceptance", {})
                     report["scope"]["contracts"] = report["surfaces"]
+                    if "document_cases" in report:
+                        report["scope"]["document_cases"] = report["document_cases"]
                     if stage == "freeze":
                         report["verification"] = []
                     for path in report["surfaces"]:
@@ -806,7 +832,7 @@ def _validate_project(report, root, targets, strict, require_verified_by, check_
             if identity in ids:
                 errors.append(f"Duplicate spec identity {identity}, first declared in {ids[identity]}")
             ids.setdefault(identity, spec)
-            if data["type"] == "contract":
+            if data["type"] in ("contract", "schema"):
                 report["surfaces"][spec.relative_to(root).as_posix()] = data
                 report["contracts"].append(dict(
                     id=data["id"], consumers=data["consumers"], compatibility=data["compatibility"],
@@ -907,6 +933,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Require verified_by on every feature scenario.",
     )
     parser.add_argument("--evidence", type=Path, help="Project JSON inventory and execution results.")
+    parser.add_argument("--approved-base", help="Check project document compatibility against this approved Git commit.")
     parser.add_argument("--base", help="Compute affected specs from this Git revision to the working tree.")
     parser.add_argument("--qualification-v2", type=Path, help="Explicit canonical caller approval file.")
     parser.add_argument("--runner", help="Absolute path of a trusted local check producer.")
@@ -933,7 +960,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, TypeError, OSError):
         parser.error("invalid v2 approval")
     report = validate_report(targets, args.repo_root, args.strict, args.require_verified_by,
-                             args.check_unowned, args.stage, args.evidence, args.revision, args.qualify, args.runner, args.role, args.base, v2)
+                             args.check_unowned, args.stage, args.evidence, args.revision, args.qualify, args.runner, args.role, args.base, v2, approved_base=args.approved_base)
     failures = report["failures"]
     checked = report["checked"]
     if args.json:
