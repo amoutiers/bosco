@@ -1,0 +1,16 @@
+{
+  "types": {
+    "feat": "minor",
+    "fix": "patch",
+    "perf": "patch",
+    "refactor": "none",
+    "test": "none",
+    "docs": "none",
+    "build": "none",
+    "ci": "none",
+    "chore": "none",
+    "revert": "patch"
+  },
+  "require_scope": false,
+  "pre_major": true
+}
