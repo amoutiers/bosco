@@ -1,0 +1,14 @@
+yaml/seven/publisher/write/declarations
+yaml/four/loader/read/validate
+yaml/six/loader/read/validate
+yaml/seven/loader/read/validate
+yaml/five/loader/read/validate
+yaml/mixed/loader/read/validate
+sqlite/v1/validator/read/validate
+sqlite/v2/validator/read/validate
+sqlite/v3/validator/read/validate
+sqlite/v4/validator/read/validate
+sqlite/v1/creator/write/refuse_upgrade
+sqlite/v2/creator/write/refuse_upgrade
+sqlite/v3/creator/write/readback
+sqlite/v3/creator/write/reject_malformed_on_readback
