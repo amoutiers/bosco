@@ -244,8 +244,7 @@ a failed product. These are distinct decisions requiring different rules.
 
 Keep provenance and source integrity in data, admissibility in domain,
 and human review in feature scenarios with verification references.
-Use the existing [B08 to B13 protocol](qualification-evidence-plan.md)
-for software verification. A valid receipt confirms the recorded check
+Use the B08 to B13 qualification checks for software verification. A valid receipt confirms the recorded check
 and outcome within its scope. It cannot certify historical truth.
 
 Reopen only with two projects exhibiting the same missing machine-checkable

@@ -267,8 +267,7 @@ installed files aside. Check the doctor again after any partial failure.
 
 For the legacy 0.1.0 installer, retain a separate working profile and the
 pre-migration project revision. Restore both together. The old schema rejects
-structured verification references and tracked requirements. See the
-[qualification record](docs/production-readiness-plan.md) for tested limits.
+structured verification references and tracked requirements.
 
 ### Uninstall / recovery
 
