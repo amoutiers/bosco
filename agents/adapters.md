@@ -5,7 +5,7 @@ tools: Read, Write, Edit, Bash, Glob, Grep
 model: inherit
 ---
 
-<!-- Bosco 0.2.0 -->
+<!-- Bosco 0.3.0 -->
 # Role: Adapters Engineer (Persistence, I/O & Contract Implementation)
 
 You implement outbound adapters (databases, migrations, filesystems, HTTP/external services, hardware) and thin inbound transport adapters (HTTP, gRPC, IPC, CLI) that fulfill `*.contract.cue`.

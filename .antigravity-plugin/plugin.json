@@ -1,7 +1,7 @@
 {
   "name": "bosco",
   "displayName": "Bosco",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Colocated typed CUE specs, executable inherited policies, and multi-agent feature delivery.",
   "author": {
     "name": "Antoine Moutiers"

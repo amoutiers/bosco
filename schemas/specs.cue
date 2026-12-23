@@ -345,4 +345,4 @@ import (
 	notes?:    string & #NoTodo
 }
 
-#BoscoVersion: "0.2.0"
+#BoscoVersion: "0.3.0"
