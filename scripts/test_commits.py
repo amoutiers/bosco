@@ -100,3 +100,13 @@ class Commits(unittest.TestCase):
         self.git("commit", "--allow-empty", "-qm", "fix!: new interface")
         self.assertIn("1.0.0", self.cli("release"))
         self.cli("check")
+
+    def test_preview_follows_rewritten_release_without_moving_tags(self):
+        old = self.git("rev-parse", "v0.2.0")
+        self.git("commit", "--amend", "-qm", "docs(cli): reword")
+        (self.root / "fix").touch()
+        self.git("add", "fix")
+        self.git("commit", "-qm", "fix(cli): resolve")
+        self.git("tag", "v0.3.0-rc.1")
+        self.assertIn("0.2.1", self.cli("release"))
+        self.assertEqual(self.git("rev-parse", "v0.2.0"), old)

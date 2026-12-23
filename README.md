@@ -348,8 +348,9 @@ against the incoming head, excluding the base and its ancestors. Omit
 `--base` to validate all reachable commits, including merge commits.
 Use conventional merge titles or a linear history.
 
-`release` prints a Markdown changelog preview from the nearest reachable
-stable `vX.Y.Z` tag. Use `--tag vX.Y.Z` to choose a stable release explicitly.
+`release` prints a Markdown changelog preview from the highest stable
+`vX.Y.Z` tag in the current history. For a reworded release, it accepts
+a unique ancestor with the same tree and author timestamp. Use `--tag vX.Y.Z` to choose a stable release explicitly.
 After a history rewrite, also pass `--base <replacement-commit>` for the
 equivalent ancestor. Bosco checks that its tree matches the tag. The preview
 does not edit files, create tags or publish anything.

@@ -70,8 +70,31 @@ def check(root, policy, base, head):
     return result
 
 
+def latest(root):
+    tags = [t for t in git(root, "tag", "--list", "v[0-9]*").splitlines() if VERSION.fullmatch(t)]
+    if not tags:
+        raise ValueError("No stable release tag found")
+    # A message-only rewrite preserves the tree and the author timestamp.
+    # Require a unique match and prefer an exact ancestor over its equivalent.
+    history = {}
+    for line in git(root, "log", "--format=%H %T %at", "HEAD").splitlines():
+        sha, key = line.split(" ", 1)
+        history.setdefault(key, []).append(sha)
+    for tag in sorted(tags, key=lambda t: tuple(map(int, VERSION.fullmatch(t).groups())), reverse=True):
+        sha, key = git(root, "show", "-s", "--format=%H %T %at", tag + "^{commit}").split(" ", 1)
+        candidates = history.get(key, [])
+        if sha in candidates:
+            return tag, sha
+        if len(candidates) == 1:
+            return tag, candidates[0]
+        if candidates:
+            raise ValueError(f"Ambiguous rewritten release {tag}. Specify --tag and --base")
+    raise ValueError("No stable release in this history")
+
+
 def release(root, policy, base, tag):
-    tag = tag or git(root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD")
+    if not tag:
+        tag, base = latest(root)
     match = VERSION.fullmatch(tag)
     if not match:
         raise ValueError("Expected a stable version tag vX.Y.Z")
