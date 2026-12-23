@@ -200,7 +200,8 @@ def _install_symlink(dst: Path, src: Path, previous=None) -> None:
 
 
 def install_cli(previous=None):
-    for name, script in (("bosco-validate", "validate_specs.py"), ("bosco-doctor", "doctor.py")):
+    for name, script in (("bosco-validate", "validate_specs.py"), ("bosco-doctor", "doctor.py"),
+                         ("bosco-commits", "commits.py")):
         target = Path.home() / ".local/bin" / name
         src = REPO_ROOT / "scripts" / script
         _install_symlink(target, src, previous)

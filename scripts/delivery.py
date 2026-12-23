@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """One durable delivery transition per call, shared by native agents and run_workflow."""
+import commits
 import fcntl
 import hashlib
 import json
@@ -100,6 +101,9 @@ def prepare(root, args, revision):
                 + binding.get("static_analysis_checks", []),
                 generation=binding.get("contract_freeze", {}).get("commands", []),
                 contracts={p: git(root, "rev-parse", f"HEAD:{p}") for p in contracts})
+    policy = commits.load(root)
+    if policy:
+        plan["commits"] = policy
     for commands in [plan["checks"], plan["generation"], *(g.get("checks", []) for g in grants.values())]:
         for i, command in enumerate(commands):
             commands[i] = command.replace("{feature_dir}", dirs[0])
@@ -140,6 +144,9 @@ def request(root, directory, state, step):
         instructions = ("Independent read-only verification. Inspect implementation against specs and diff from base. "
                         "Run bosco-validate --strict --check-unowned and every project gate. Return verdict, "
                         "checks_run (exact successful commands), blocking_findings and revision.")
+    if plan.get("commits") and role in (*ROLES, "lead"):
+        instructions += (" Use Conventional Commits: type(scope): description. Follow plan.commits "
+                         "for types and scopes. Mark incompatible changes with ! before the colon.")
     context = dict(plan=plan, revision=revision, worktree=str(work), history=state["history"])
     return dict(token=token, step=step, role=role, worktree=str(work), revision=revision,
                 prompt=instructions + "\n" + json.dumps(context))
@@ -190,6 +197,8 @@ def check_reply(root, state, job, reply):
     if commit != reply.get("commit"):
         raise ValueError("Handoff revision mismatch")
     git(work, "merge-base", "--is-ancestor", job["revision"], commit)
+    if plan.get("commits"):
+        commits.check(work, plan["commits"], job["revision"], commit)
     changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
                                        job["revision"], commit], cwd=work).decode().split(chr(0))[:-1]
     if step in ROLES and not set(plan["grants"][step]["checks"]).issubset(checks):
@@ -201,7 +210,7 @@ def check_reply(root, state, job, reply):
     for path in changed:
         if chr(92) in path or inside(work, path) != path:
             raise ValueError(f"Noncanonical path: {path}")
-        if detect_spec_type(Path(path)):
+        if path == commits.FILE or detect_spec_type(Path(path)):
             raise ValueError("Approved specifications changed. Reopen approval.")
         shared = _matches_any_glob(path, plan["shared"])
         if shared and step in ROLES:

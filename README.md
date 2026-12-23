@@ -303,3 +303,53 @@ Codex review stages CUE inputs outside the checkout. The validator checks
 the prepared module against the current spec, policies and schema, then
 runs CUE itself without creating files. Changed or missing inputs fail
 validation. Project checks must also work without temporary writes.
+
+### Conventional Commits
+
+Opt in per repository with a tracked `.agents/bosco.commits.json`. This
+policy is independent of feature specs. For example, a small CLI project
+could use the following file.
+
+```json
+{
+  "types": {"feat": "minor", "fix": "patch", "docs": "none"},
+  "require_scope": false,
+  "scopes": ["cli", "api"],
+  "pre_major": true
+}
+```
+
+The keys of `types` are the permitted lowercase types. Map each one to
+`none`, `patch`, `minor` or `major`. Omit `scopes` or use an empty array
+to allow any scope matching `[A-Za-z0-9_][A-Za-z0-9_./-]*`. Both flags
+default to false. Write `fix(cli): handle empty input`. Use a blank line
+before the body. A `!` before the colon or a `BREAKING CHANGE: ...` or
+`BREAKING-CHANGE: ...` line requests a major bump. With `pre_major` enabled,
+major bumps on 0.x become minor bumps. The largest bump wins. A range of
+only `none` commits produces no release.
+
+Bosco includes this policy in the approved plan, asks writing agents to
+compose the message and checks every new commit before accepting each
+handoff. Projects without the file retain their existing delivery behavior.
+After installing the CLI, run these commands from the project root.
+
+```sh
+bosco-commits install-hook
+bosco-commits check --base v0.2.0 --head HEAD
+bosco-commits release
+```
+
+Install once per clone from the primary checkout. The installer refuses
+to replace a foreign hook. For a custom hook, invoke
+`bosco-commits message "$1" || exit 1` from your existing `commit-msg`.
+The Git hook is shared across worktrees. Keep the policy on each active
+branch using it. In CI, fetch full history and run the same `check`
+against the incoming head, excluding the base and its ancestors. Omit
+`--base` to validate all reachable commits, including merge commits.
+Use conventional merge titles or a linear history.
+
+`release` prints a Markdown changelog preview from the nearest reachable
+stable `vX.Y.Z` tag. Use `--tag vX.Y.Z` to choose a stable release explicitly.
+After a history rewrite, also pass `--base <replacement-commit>` for the
+equivalent ancestor. Bosco checks that its tree matches the tag. The preview
+does not edit files, create tags or publish anything.

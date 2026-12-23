@@ -57,7 +57,8 @@ def diagnose():
     home = Path.home()
     codex = Path(os.getenv("CODEX_HOME", home / ".codex"))
     claude = Path(os.getenv("CLAUDE_CONFIG_DIR", home / ".claude"))
-    for name, script in (("bosco-validate", "validate_specs.py"), ("bosco-doctor", "doctor.py")):
+    for name, script in (("bosco-validate", "validate_specs.py"), ("bosco-doctor", "doctor.py"),
+                         ("bosco-commits", "commits.py")):
         paths = {Path(p) / name for p in os.get_exec_path() if (Path(p) / name).is_file()}
         if not shutil.which(name):
             issues.append(f"missing executable {name}")
