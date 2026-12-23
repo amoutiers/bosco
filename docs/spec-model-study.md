@@ -184,6 +184,8 @@ format. Never treat an unsupported comparison as an empty successful one.
 
 ## B16 · Pilot a state machine within feature
 
+[Comparison and runtime witnesses](b16/README.md) support retaining an optional graph for multi-step features. No runtime type was added.
+
 N paths below are relative to
 `apps/desktop/features/geospatial/charts/catalog/backend/application/`.
 `model.rs:167-189` defines nine states and five terminal outcomes including
